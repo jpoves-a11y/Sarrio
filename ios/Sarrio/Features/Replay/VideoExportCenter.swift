@@ -260,19 +260,21 @@ final class BackgroundWork {
         backgroundID = .invalid
     }
 
+    /// `nonisolated`: iOS lanza la tarea en su propia cola, no en el hilo principal (si el cierre
+    /// heredara el actor principal, Swift 6 abortaría la app al comprobarlo).
     @available(iOS 26.0, *)
-    private static func submitContinued(title: String, subtitle: String, box: ContinuedTaskBox) {
+    nonisolated private static func submitContinued(title: String, subtitle: String, box: ContinuedTaskBox) {
         guard let bundle = Bundle.main.bundleIdentifier else { return }
         // Un identificador por tarea, registrado justo antes de pedirla (con un comodín iOS no siempre
         // encuentra el registro)
         let identifier = "\(bundle).video.\(UUID().uuidString)"
-        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
+        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { @Sendable task in
             guard let task = task as? BGContinuedProcessingTask else {
                 task.setTaskCompleted(success: false)
                 return
             }
             task.progress.totalUnitCount = 100
-            task.expirationHandler = { box.expire() }
+            task.expirationHandler = { @Sendable in box.expire() }
             box.attach(task)
         }
         guard registered else { return }
