@@ -30,6 +30,26 @@ struct ImportResultView: View {
                     .foregroundStyle(Theme.Colors.textSecondary)
             }
 
+            // Las cifras de la salida, en grande
+            let figures = Self.figures(outcome.activity)
+            if !figures.isEmpty {
+                HStack(spacing: Theme.Spacing.l) {
+                    ForEach(Array(figures.enumerated()), id: \.offset) { index, f in
+                        VStack(spacing: 2) {
+                            Text(f.value)
+                                .font(.sarrio(28, .bold).monospacedDigit())
+                                .foregroundStyle(Theme.Colors.textPrimary)
+                                .minimumScaleFactor(0.6)
+                            Text(f.unit)
+                                .font(.sarrio(12, .medium))
+                                .foregroundStyle(Theme.Colors.textSecondary)
+                        }
+                        .staggeredAppear(index + 1)
+                    }
+                }
+                .padding(.vertical, Theme.Spacing.s)
+            }
+
             if !outcome.ascents.isEmpty {
                 VStack(spacing: Theme.Spacing.s) {
                     ForEach(Array(outcome.ascents.enumerated()), id: \.element.id) { index, ascent in
@@ -55,6 +75,17 @@ struct ImportResultView: View {
         .background(Theme.Colors.page)
         .sensoryFeedback(.success, trigger: revealed)
         .onAppear { withAnimation(Theme.Motion.spring.delay(0.1)) { revealed = true } }
+    }
+
+    private static func figures(_ a: Activity) -> [(value: String, unit: String)] {
+        var out: [(String, String)] = []
+        if let d = a.distanceM, d > 0 { out.append(((d / 1000).formatted(.number.precision(.fractionLength(1))), "km")) }
+        if let g = a.elevGainM, g > 0 { out.append((g.groupedInteger, "m D+")) }
+        if let s = a.durationS, s > 0 {
+            let h = Int(s) / 3600, m = (Int(s) % 3600) / 60
+            out.append((h > 0 ? "\(h) h \(m)" : "\(m) min", "tiempo"))
+        }
+        return out
     }
 
     private var title: String {

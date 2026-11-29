@@ -96,8 +96,11 @@ describe("feed", () => {
     expect(outings).toHaveLength(1);
     expect(outings[0]).toMatchObject({ actor: { id: ana.user.id }, ascents: [expect.objectContaining({ peak: expect.objectContaining({ name: "Aneto" }) })] });
     expect(outings[0].activity.bbox).toBeNull();
-    // Los emblemas de Ana también llegan
-    expect(feed.some((i: any) => i.kind === "badge" && i.badge.id === "first-summit")).toBe(true);
+    // Los emblemas de Ana llegan debajo de su salida, no como publicaciones sueltas
+    expect(outings[0].achievements).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "badge", badge: expect.objectContaining({ id: "first-summit" }) })]),
+    );
+    expect(feed.some((i: any) => i.kind === "badge" && i.badge.id === "first-summit")).toBe(false);
     // Carla no es amiga: nada suyo
     expect(feed.some((i: any) => i.actor.id === carla.user.id)).toBe(false);
 

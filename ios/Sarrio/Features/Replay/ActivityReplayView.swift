@@ -353,11 +353,16 @@ private struct ReplayChrome: View {
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
                 .environment(\.colorScheme, .dark)
                 Spacer()
-                SarrioWatermark()
                 if let onExpand {
                     roundButton("arrow.up.left.and.arrow.down.right", action: onExpand)
                 }
             }
+            // La marca en su propia fila, a la derecha: a pantalla completa la X ocupa la esquina
+            HStack {
+                Spacer()
+                SarrioWatermark(height: 34)
+            }
+            .padding(.top, Theme.Spacing.s)
             Spacer()
             if plan.elevations.contains(where: { $0 != nil }) {
                 // Solo la línea, sin fondo ni marco: gruesa y con sombra para leerse sobre el mapa
@@ -500,7 +505,7 @@ struct ElevationProfileView: View {
 
 /// Marca de agua de Sarrio sobre el replay: el sarrio y la palabra, en claro y con sombra.
 struct SarrioWatermark: View {
-    var height: CGFloat = 22
+    var height: CGFloat = 30
 
     var body: some View {
         HStack(spacing: 5) {
@@ -508,8 +513,8 @@ struct SarrioWatermark: View {
             Image("Wordmark").resizable().scaledToFit().frame(height: height * 0.62)
         }
         .environment(\.colorScheme, .dark)
-        .opacity(0.9)
-        .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+        .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+        .shadow(color: .black.opacity(0.25), radius: 10)
         .padding(.top, 6)
         .accessibilityHidden(true)
         .allowsHitTesting(false)

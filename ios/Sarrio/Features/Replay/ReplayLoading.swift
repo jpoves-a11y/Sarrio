@@ -76,7 +76,9 @@ final class MapLoadState {
 
     /// Espera a que el mapa muestre lo último que se puso: al menos `minRefreshes` refrescos y luego
     /// hasta que Mapbox haya dibujado un fotograma completo (o quede en reposo). Como mucho `maxSeconds`.
-    func settle(clock: FrameClock, maxSeconds: Double, minRefreshes: Int = 2) async -> Bool {
+    /// `completeFrames`: fotogramas completos a esperar tras el cambio. El vídeo pide 1: Mapbox dibuja en
+    /// el hilo principal, así que cualquier fotograma terminado después de mover la cámara ya la tiene.
+    func settle(clock: FrameClock, maxSeconds: Double, minRefreshes: Int = 2, completeFrames needed: Int = 2) async -> Bool {
         let startFrames = frames, startComplete = completeFrames, startIdles = idles
         let maxRefreshes = max(minRefreshes, Int((maxSeconds * Double(clock.rate)).rounded()))
         var refreshes = 0
@@ -85,7 +87,7 @@ final class MapLoadState {
             if Task.isCancelled { return false }
             refreshes += 1
             guard refreshes >= minRefreshes else { continue }
-            let complete = completeFrames > startComplete + 1 || idles > startIdles
+            let complete = completeFrames >= startComplete + needed || idles > startIdles
             let untouched = frames == startFrames && refreshes >= minRefreshes + 1
             if complete || untouched { return true }
         }

@@ -214,7 +214,10 @@ final class ReplayVideoRenderer {
                     timedFrames = 0
                 }
                 let errorsBefore = loadState.errors
-                let settled = await loadState.settle(clock: clock, maxSeconds: failing >= 5 ? 0.15 : (index == 0 ? 5 : 3), minRefreshes: 2)
+                // Un fotograma completo dibujado después de mover la cámara basta (Mapbox dibuja en el
+                // hilo principal): la mitad de espera que antes, con el mismo detalle
+                let settled = await loadState.settle(clock: clock, maxSeconds: failing >= 5 ? 0.15 : (index == 0 ? 5 : 3),
+                                                     minRefreshes: 1, completeFrames: index == 0 ? 2 : 1)
                 failing = !settled && loadState.errors > errorsBefore ? failing + 1 : 0
                 try Task.checkCancellation()
                 guard UIApplication.shared.applicationState == .active else { continue }
@@ -411,7 +414,7 @@ private struct ReplayVideoOverlay: View {
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
                 Spacer()
-                SarrioWatermark(height: 26)
+                SarrioWatermark(height: 38)
             }
             Spacer()
             if plan.elevations.contains(where: { $0 != nil }) {
