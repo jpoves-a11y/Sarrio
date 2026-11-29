@@ -1,6 +1,8 @@
 import ActivityKit
 import AVFoundation
+import CoreLocation
 import MapboxMaps
+import os
 import Photos
 import SarrioKit
 import SwiftUI
@@ -13,9 +15,13 @@ import WeatherKit
 @MainActor
 @Observable
 final class ReplayVideoProgress {
-    /// 0…1 del trabajo entero (cargar el mapa y luego los fotogramas)
+    enum Stage { case downloading, loading, rendering, joining }
+    /// 0…1 del trabajo entero (descargar el mapa, cargarlo y luego los fotogramas)
     var fraction: Double = 0
-    var isLoadingMap = true
+    var stage: Stage = .downloading
+    var isLoadingMap: Bool { stage == .downloading || stage == .loading }
+    /// Cuánto ha tardado cada parte (al terminar)
+    var timings: String?
     /// La app ha salido: el mapa no se dibuja en segundo plano, se sigue al volver
     var isPaused = false
     /// Segundos que faltan, en cuanto hay unos cuantos fotogramas hechos
@@ -35,6 +41,8 @@ final class ReplayVideoProgress {
 final class ReplayVideoRenderer {
     struct Job: Identifiable {
         let id = UUID()
+        /// La salida (para guardar el mapa de su ruta)
+        let activityId: String
         let plan: ReplayPlan
         let summits: [PeakRef]
         let start: Date?
@@ -61,7 +69,10 @@ final class ReplayVideoRenderer {
     static let framesPerSecond: Int32 = 30
     /// Segundos tras la llegada: el principio del giro lento
     static let tail: Double = 3
-    private static let loadingShare = 0.12
+    /// Partes de la barra: descargar el mapa, cargar las vistas de arranque y el resto, los fotogramas
+    private static let downloadShare = 0.2
+    private static let loadingShare = 0.28
+    private static let log = Logger(subsystem: "com.poves.sarrio", category: "video")
 
     let progress = ReplayVideoProgress()
     let live = VideoExportLive()
@@ -119,7 +130,7 @@ final class ReplayVideoRenderer {
     /// Hace el vídeo y devuelve su archivo (en la carpeta temporal). Lanza CancellationError al cancelar.
     func render() async throws -> URL {
         UIApplication.shared.isIdleTimerDisabled = true
-        live.start(title: job.title)
+        live.start(title: job.title, phase: .downloading)
         watchAppState()
         defer {
             UIApplication.shared.isIdleTimerDisabled = false
@@ -137,21 +148,40 @@ final class ReplayVideoRenderer {
     }
 
     private func make() async throws -> URL {
+        let started0 = CACurrentMediaTime()
         weatherMark = job.weather.hasWeather ? await Self.loadWeatherMark() : nil
-
-        // 1. Todas las vistas del replay cargadas antes del primer fotograma
-        await waitUntilActive()
-        let cameras = ReplayDirector.preloadCameras(for: timeline)
-        let warm = ReplayDirector.startCameras(for: timeline)
         let progress = self.progress
         let live = self.live
+
+        // 1. El mapa de la ruta, descargado en paralelo (satélite y relieve a disco). No usa la GPU:
+        // sigue con la app fuera o el móvil bloqueado (iOS 26+). Si ya estaba guardado, es inmediato.
+        progress.stage = .downloading
+        let mapComplete = try await downloadMap()
+        let downloaded = CACurrentMediaTime()
+
+        // 2. Las vistas del replay cargadas antes del primer fotograma. Con el mapa en disco basta con
+        // las del arranque (cada fotograma espera igualmente a estar completo); sin él, todas.
+        await waitUntilActive()
+        progress.stage = .loading
+        live.update(phase: .loading, fraction: progress.fraction, remaining: nil, force: true)
+        let cameras = mapComplete ? [] : ReplayDirector.preloadCameras(for: timeline)
+        let warm = ReplayDirector.startCameras(for: timeline)
         let loaded = await loadState.preload(cameras, warm: warm, on: mapView, scene: scene) { fraction in
-            progress.fraction = fraction * Self.loadingShare
+            progress.fraction = Self.downloadShare + fraction * (Self.loadingShare - Self.downloadShare)
             live.update(phase: .loading, fraction: progress.fraction, remaining: nil)
         }
         try Task.checkCancellation()
         guard loaded else { throw CancellationError() }
-        progress.isLoadingMap = false
+        progress.stage = .rendering
+        let preloaded = CACurrentMediaTime()
+        defer {
+            if finishedOK {
+                let end = CACurrentMediaTime()
+                let text = "Hecho en \(Self.clock(end - started0)) · mapa \(Self.clock(preloaded - started0)) · fotogramas \(Self.clock(end - preloaded))"
+                progress.timings = text
+                Self.log.info("Vídeo: descarga \(downloaded - started0, format: .fixed(precision: 1)) s, carga \(preloaded - downloaded, format: .fixed(precision: 1)) s, fotogramas y unión \(end - preloaded, format: .fixed(precision: 1)) s, mapa completo: \(mapComplete)")
+            }
+        }
 
         // 2. Los fotogramas, por tramos: cada tramo es un archivo con su codificador. Al salir de la app
         // iOS apaga el codificador (el archivo quedaría roto: «Operation interrupted»), así que el tramo
@@ -174,6 +204,9 @@ final class ReplayVideoRenderer {
         }
 
         var index = 0
+        /// El último fotograma escrito, para repetirlo si el siguiente es idéntico (la vista fija del
+        /// principio, sin montañero ni tiempo): no hace falta esperar a Mapbox para lo mismo
+        var previous: (buffer: CVPixelBuffer, camera: ReplayCamera, segment: VideoSegment)?
         while index < frames {
             try Task.checkCancellation()
             if segment == nil { segment = try VideoSegment(size: videoSize, firstIndex: index, director: director) }
@@ -181,6 +214,15 @@ final class ReplayVideoRenderer {
             let dt = index == 0 ? 0 : step
             let frame = director.frame(at: elapsed, dt: dt)
             apply(frame, dt: dt)
+
+            if let previous, let current = segment, previous.segment === current, previous.camera == frame.camera,
+               frame.run == 0, !frame.showsHiker, !job.weather.hasWeather,
+               UIApplication.shared.applicationState == .active, current.append(previous.buffer, at: index) {
+                progress.fraction = Self.loadingShare + (1 - Self.loadingShare) * Double(index + 1) / Double(frames)
+                live.update(phase: .rendering, fraction: progress.fraction, remaining: progress.remaining)
+                index += 1
+                continue
+            }
             let overlay = autoreleasepool { overlayImage(for: frame) }
 
             var buffer: CVPixelBuffer?
@@ -204,10 +246,9 @@ final class ReplayVideoRenderer {
                 }
                 if segment == nil { segment = try VideoSegment(size: videoSize, firstIndex: index, director: director) }
                 let errorsBefore = loadState.errors
-                // Un fotograma completo dibujado después de mover la cámara basta (Mapbox dibuja en el
-                // hilo principal): la mitad de espera que antes, con el mismo detalle
-                let settled = await loadState.settle(clock: clock, maxSeconds: failing >= 5 ? 0.15 : (index == 0 ? 5 : 3),
-                                                     minRefreshes: 1, completeFrames: index == 0 ? 2 : 1)
+                // Un fotograma completo dibujado después de mover la cámara y un refresco más (para que
+                // esté ya en pantalla): ni atrasado ni repetido
+                let settled = await loadState.settleFresh(clock: clock, maxSeconds: failing >= 5 ? 0.15 : (index == 0 ? 5 : 3))
                 failing = !settled && loadState.errors > errorsBefore ? failing + 1 : 0
                 try Task.checkCancellation()
                 guard UIApplication.shared.applicationState == .active, let current = segment else { continue }
@@ -228,8 +269,12 @@ final class ReplayVideoRenderer {
                 break
             }
 
-            if !rollback, let buffer, let current = segment, !current.append(buffer, at: index) {
-                rollback = true
+            if !rollback, let buffer, let current = segment {
+                if current.append(buffer, at: index) {
+                    previous = (buffer, frame.camera, current)
+                } else {
+                    rollback = true
+                }
             }
             if rollback {
                 // El codificador se cortó antes de cerrar el tramo: se rehace desde su principio
@@ -243,6 +288,7 @@ final class ReplayVideoRenderer {
                     director = failed.directorAtStart
                     index = failed.firstIndex
                 }
+                previous = nil
                 continue
             }
 
@@ -260,6 +306,7 @@ final class ReplayVideoRenderer {
         }
 
         // 3. Se cierra el último tramo y se unen todos
+        progress.stage = .joining
         if let closing = closingSegment {
             closingSegment = nil
             if await closing.value { done.append(contentsOf: closedSegments) }
@@ -276,6 +323,43 @@ final class ReplayVideoRenderer {
         return url
     }
 
+    // MARK: Descarga del mapa
+
+    /// Descarga el mapa de la ruta. Con la app fuera sigue (iOS 26+: tarea continua; antes, el rato
+    /// extra que da iOS); si se corta, se reintenta al volver (lo ya descargado se queda). Si termina
+    /// estando fuera, avisa: el resto (dibujar el vídeo) necesita la app abierta.
+    private func downloadMap() async throws -> Bool {
+        let progress = self.progress
+        let live = self.live
+        let points = timeline.plan.points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+        let work = BackgroundWork.begin(title: "Vídeo de \(job.title)", subtitle: "Descargando el mapa")
+        var complete = false
+        for _ in 0..<3 {
+            complete = await MapPrefetcher.shared.prefetchRoute(activityId: job.activityId, points: points) { fraction in
+                progress.fraction = fraction * Self.downloadShare
+                live.update(phase: .downloading, fraction: progress.fraction, remaining: nil)
+                work.report(fraction)
+            }
+            try Task.checkCancellation()
+            // Sin red, o cortada al salir sin tarea continua: al volver, otra vez
+            if complete || UIApplication.shared.applicationState == .active { break }
+            await waitUntilActive()
+        }
+        work.end(success: complete)
+        progress.fraction = Self.downloadShare
+        if UIApplication.shared.applicationState != .active {
+            live.update(phase: .mapReady, fraction: progress.fraction, remaining: nil, force: true)
+            VideoNotices.mapReady(title: job.title)
+        }
+        return complete
+    }
+
+    /// «1:05», «0:42».
+    private static func clock(_ seconds: Double) -> String {
+        let s = Int(seconds.rounded())
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
     // MARK: Pausa al salir de la app
 
     /// Avisa a la Live Activity en cuanto la app va a salir (luego ya no puede).
@@ -284,6 +368,8 @@ final class ReplayVideoRenderer {
         observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // La descarga del mapa sigue fuera de la app: no es una pausa
+                guard self.progress.stage != .downloading else { return }
                 self.progress.isPaused = true
                 let task = UIApplication.shared.beginBackgroundTask(withName: "Sarrio vídeo en pausa")
                 // Cierra el tramo abierto antes de que iOS apague el codificador
@@ -306,8 +392,12 @@ final class ReplayVideoRenderer {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.progress.isPaused = false
-                self.live.update(phase: self.progress.isLoadingMap ? .loading : .rendering, fraction: self.progress.fraction,
-                                 remaining: nil, force: true)
+                let phase: VideoExportAttributes.Phase = switch self.progress.stage {
+                case .downloading: .downloading
+                case .loading: .loading
+                case .rendering, .joining: .rendering
+                }
+                self.live.update(phase: phase, fraction: self.progress.fraction, remaining: nil, force: true)
             }
         })
     }
@@ -550,11 +640,11 @@ final class VideoExportLive {
     private var activityID: String?
     private var lastSent: (phase: VideoExportAttributes.Phase, fraction: Double, at: Date)?
 
-    func start(title: String) {
+    func start(title: String, phase: VideoExportAttributes.Phase = .loading) {
         guard activityID == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let state = VideoExportAttributes.ContentState(phase: .loading, fraction: 0, remaining: nil)
+        let state = VideoExportAttributes.ContentState(phase: phase, fraction: 0, remaining: nil)
         activityID = (try? LiveActivity.request(attributes: VideoExportAttributes(title: title), content: .init(state: state, staleDate: nil)))?.id
-        lastSent = (.loading, 0, .now)
+        lastSent = (phase, 0, .now)
     }
 
     /// Como mucho una vez por segundo (o al cambiar de fase).
@@ -591,41 +681,51 @@ final class VideoExportLive {
 
 // MARK: - Pantalla del vídeo
 
-/// Prepara el vídeo con el mapa dibujándose en directo y el progreso, y al acabar lo muestra con
-/// «Guardar en Fotos» y «Compartir».
+/// La pantalla del vídeo en curso (del `VideoExportCenter`): el mapa dibujándose en directo y el
+/// progreso; se puede minimizar y seguir usando Sarrio. Al acabar, el vídeo con «Guardar en Fotos» y
+/// «Compartir».
 struct ReplayVideoScreen: View {
-    let job: ReplayVideoRenderer.Job
-    @Environment(\.dismiss) private var dismiss
-    @State private var renderer: ReplayVideoRenderer?
-    @State private var url: URL?
-    @State private var errorMessage: String?
-    @State private var saved = false
+    @Environment(VideoExportCenter.self) private var center
     @State private var saving = false
-    @State private var task: Task<Void, Never>?
+    @State private var saveError: String?
 
     var body: some View {
         VStack(spacing: Theme.Spacing.l) {
-            HStack {
-                Text(url == nil ? "Creando tu vídeo" : "Tu vídeo")
+            HStack(spacing: Theme.Spacing.m) {
+                if center.isWorking {
+                    Button { center.minimize() } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Theme.Colors.textPrimary)
+                            .frame(width: 36, height: 36)
+                    }
+                    .accessibilityLabel("Minimizar y seguir usando Sarrio")
+                }
+                Text(center.url == nil ? "Creando tu vídeo" : "Tu vídeo")
                     .font(.sarrio(22, .bold))
                     .foregroundStyle(Theme.Colors.textPrimary)
                 Spacer()
-                Button(url == nil && errorMessage == nil ? "Cancelar" : "Hecho") { close() }
+                Button(center.isWorking ? "Cancelar" : "Hecho") { center.close() }
                     .font(.sarrio(16, .semibold))
                     .foregroundStyle(Theme.Colors.accent)
             }
-            if let url {
+            if let url = center.url {
                 LoopingVideo(url: url)
-                    .aspectRatio(job.screenSize.width / max(1, job.screenSize.height), contentMode: .fit)
+                    .aspectRatio(aspect, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.hero, style: .continuous))
                     .elevation(.high)
                     .frame(maxHeight: .infinity)
+                if let timings = center.renderer?.progress.timings {
+                    Text(timings)
+                        .font(.sarrio(12, .medium).monospacedDigit())
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                }
                 doneActions(url)
-            } else if let errorMessage {
+            } else if let errorMessage = center.errorMessage {
                 Spacer()
                 EmptyStateView(icon: "exclamationmark.triangle", title: "No se pudo crear el vídeo", message: errorMessage)
                 Spacer()
-            } else if let renderer {
+            } else if let renderer = center.renderer {
                 // El mapa del vídeo dibujándose, en pequeño: así se ve cómo avanza
                 ReplayVideoMapHost(renderer: renderer)
                     .aspectRatio(renderer.mapSize.width / max(1, renderer.mapSize.height), contentMode: .fit)
@@ -637,32 +737,14 @@ struct ReplayVideoScreen: View {
         }
         .padding(Theme.Spacing.m)
         .background(Theme.Colors.page.ignoresSafeArea())
-        .task { start() }
-        .onDisappear {
-            task?.cancel()
-        }
+        .alert("No se pudo guardar", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(saveError ?? "") }
     }
 
-    private func start() {
-        guard renderer == nil, url == nil else { return }
-        let renderer = ReplayVideoRenderer(job: job)
-        self.renderer = renderer
-        task = Task {
-            do {
-                let made = try await renderer.render()
-                withAnimation(Theme.Motion.spring) { url = made }
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-            } catch is CancellationError {
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func close() {
-        task?.cancel()
-        if let url { try? FileManager.default.removeItem(at: url) }
-        dismiss()
+    private var aspect: CGFloat {
+        guard let job = center.job else { return 9 / 19.5 }
+        return job.screenSize.width / max(1, job.screenSize.height)
     }
 
     private func doneActions(_ url: URL) -> some View {
@@ -672,17 +754,17 @@ struct ReplayVideoScreen: View {
                     saving = true
                     defer { saving = false }
                     guard await VideoLibrary.requestAccess() else {
-                        errorMessage = "Sarrio no tiene permiso para guardar en Fotos. Actívalo en Ajustes."
+                        saveError = "Sarrio no tiene permiso para guardar en Fotos. Actívalo en Ajustes."
                         return
                     }
-                    saved = await VideoLibrary.save(url)
-                    if saved { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                    center.saved = await VideoLibrary.save(url)
+                    if center.saved { UINotificationFeedbackGenerator().notificationOccurred(.success) }
                 }
             } label: {
-                Label(saved ? "Guardado en Fotos" : "Guardar en Fotos", systemImage: saved ? "checkmark" : "square.and.arrow.down")
+                Label(center.saved ? "Guardado en Fotos" : "Guardar en Fotos", systemImage: center.saved ? "checkmark" : "square.and.arrow.down")
             }
             .buttonStyle(.primary)
-            .disabled(saved || saving)
+            .disabled(center.saved || saving)
             ShareLink(item: url) {
                 Label("Compartir", systemImage: "square.and.arrow.up")
                     .font(.sarrio(16, .semibold))
@@ -694,7 +776,7 @@ struct ReplayVideoScreen: View {
     }
 }
 
-/// Porcentaje grande, barra fina y qué está pasando.
+/// Porcentaje grande, barra fina, qué está pasando y qué se puede hacer mientras.
 private struct ReplayVideoProgressPanel: View {
     let progress: ReplayVideoProgress
 
@@ -722,7 +804,7 @@ private struct ReplayVideoProgressPanel: View {
                 }
             }
             .frame(height: 4)
-            Text("Puedes salir de Sarrio o bloquear el móvil: se pausa y sigue al volver. Verás el progreso en la pantalla de bloqueo.")
+            Text(hint)
                 .font(.sarrio(13))
                 .foregroundStyle(Theme.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -731,11 +813,28 @@ private struct ReplayVideoProgressPanel: View {
 
     private var status: String {
         if progress.isPaused { return "En pausa" }
-        if progress.isLoadingMap { return "Cargando el mapa…" }
-        if let remaining = progress.remaining, remaining > 0 {
-            return remaining < 60 ? "Quedan \(Int(remaining.rounded())) s" : "Quedan \(Int((remaining / 60).rounded(.up))) min"
+        switch progress.stage {
+        case .downloading: return "Descargando el mapa…"
+        case .loading: return "Cargando el mapa…"
+        case .joining: return "Terminando…"
+        case .rendering:
+            if let remaining = progress.remaining, remaining > 0 {
+                return remaining < 60 ? "Quedan \(Int(remaining.rounded())) s" : "Quedan \(Int((remaining / 60).rounded(.up))) min"
+            }
+            return "Preparando…"
         }
-        return "Preparando…"
+    }
+
+    /// Lo que se puede hacer en cada fase: mientras se descarga, salir o bloquear; mientras se dibuja,
+    /// minimizar y seguir en Sarrio (fuera de la app, se pausa: iOS no deja dibujar mapas en segundo plano).
+    private var hint: String {
+        if progress.stage == .downloading {
+            if #available(iOS 26.0, *) {
+                return "Descargando el mapa de la ruta. Puedes salir de Sarrio o bloquear el móvil: la descarga sigue y te avisamos cuando esté listo. El vídeo se dibuja después, con Sarrio abierto."
+            }
+            return "Descargando el mapa de la ruta. Si sales de Sarrio sigue unos segundos y, si no le da tiempo, continúa al volver. El vídeo se dibuja después, con Sarrio abierto."
+        }
+        return "Puedes minimizar esta pantalla (⌄) y seguir usando Sarrio mientras se crea. Si sales de la app se pausa y sigue al volver: iOS no deja dibujar el mapa 3D en segundo plano."
     }
 }
 

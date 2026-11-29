@@ -78,6 +78,119 @@ final class MapPrefetcher {
         cancelables.append(TileStore.default.loadTileRegion(forId: id, loadOptions: options) { _ in })
     }
 
+    // MARK: El mapa de una ruta (para su vídeo 3D)
+
+    /// Rutas con su mapa guardado, la más reciente primero (las de más se borran).
+    private static let routesKey = "map.prefetch.routes"
+    private static let maxRoutes = 10
+
+    /// Descarga en paralelo el satélite y el relieve por donde pasa el replay de una salida, para que
+    /// el vídeo 3D no tenga que esperarlos vista a vista:
+    /// - lejos: la caja de la ruta con 3 km de margen (zoom 10-14), para las vistas amplias;
+    /// - cerca: un pasillo a lo largo de la ruta (zoom 15-16), donde la cámara sigue al montañero.
+    /// La pide el usuario (al compartir), así que vale con datos móviles. Si la zona ya estaba
+    /// guardada, termina enseguida. Devuelve si quedó completa.
+    func prefetchRoute(activityId: String, points: [CLLocationCoordinate2D],
+                       progress: @escaping @MainActor @Sendable (Double) -> Void) async -> Bool {
+        guard points.count >= 2 else { return false }
+        remember(route: activityId)
+        let far = "sarrio-route-\(activityId)-far"
+        let near = "sarrio-route-\(activityId)-near"
+        guard let farOptions = TileRegionLoadOptions(
+            geometry: .polygon(Self.box(around: points, margin: 3_000)),
+            descriptors: [routeDescriptor(zoom: 10...14)],
+            metadata: ["sarrio": far],
+            acceptExpired: true,
+            networkRestriction: .none
+        ), let nearOptions = TileRegionLoadOptions(
+            geometry: .multiPolygon(Self.corridor(along: points)),
+            descriptors: [routeDescriptor(zoom: 15...16)],
+            metadata: ["sarrio": near],
+            acceptExpired: true,
+            networkRestriction: .none
+        ) else { return false }
+        return await loadRegions([(far, farOptions), (near, nearOptions)], progress: progress)
+    }
+
+    /// Satélite y relieve del estilo de los mapas 3D, a esos zooms.
+    private func routeDescriptor(zoom: ClosedRange<UInt8>) -> TilesetDescriptor {
+        offline.createTilesetDescriptor(for: TilesetDescriptorOptions(
+            styleURI: .standardSatellite,
+            zoomRange: zoom,
+            tilesets: ["mapbox://mapbox.mapbox-terrain-dem-v1"]
+        ))
+    }
+
+    /// Descarga varias zonas a la vez (TileStore reparte las peticiones). True si todas quedaron
+    /// completas. Se cancela con la tarea.
+    private func loadRegions(_ regions: [(id: String, options: TileRegionLoadOptions)],
+                             progress: @escaping @MainActor @Sendable (Double) -> Void) async -> Bool {
+        let state = RegionLoads(count: regions.count)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                state.continuation = continuation
+                for (id, options) in regions {
+                    state.add(TileStore.default.loadTileRegion(forId: id, loadOptions: options, progress: { @Sendable loaded in
+                        let fraction = state.progress(id, done: loaded.completedResourceCount, total: loaded.requiredResourceCount)
+                        Task { @MainActor in progress(fraction) }
+                    }, completion: { @Sendable result in
+                        switch result {
+                        case .success(let region):
+                            state.finish(ok: region.completedResourceCount >= region.requiredResourceCount)
+                        case .failure:
+                            state.finish(ok: false)
+                        }
+                    }))
+                }
+            }
+        } onCancel: {
+            state.cancel()
+        }
+    }
+
+    /// Apunta la ruta como la más reciente y borra el mapa de las que pasan de `maxRoutes`.
+    private func remember(route activityId: String) {
+        let defaults = UserDefaults.standard
+        var routes = (defaults.stringArray(forKey: Self.routesKey) ?? []).filter { $0 != activityId }
+        routes.insert(activityId, at: 0)
+        for old in routes.dropFirst(Self.maxRoutes) {
+            TileStore.default.removeTileRegion(forId: "sarrio-route-\(old)-far")
+            TileStore.default.removeTileRegion(forId: "sarrio-route-\(old)-near")
+        }
+        defaults.set(Array(routes.prefix(Self.maxRoutes)), forKey: Self.routesKey)
+    }
+
+    /// La caja de los puntos con `margin` metros alrededor.
+    private static func box(around points: [CLLocationCoordinate2D], margin: Double) -> Polygon {
+        var minLat = points[0].latitude, maxLat = minLat, minLon = points[0].longitude, maxLon = minLon
+        for p in points {
+            minLat = min(minLat, p.latitude); maxLat = max(maxLat, p.latitude)
+            minLon = min(minLon, p.longitude); maxLon = max(maxLon, p.longitude)
+        }
+        let dLat = margin / 111_320
+        let dLon = margin / (111_320 * max(cos((minLat + maxLat) / 2 * .pi / 180), 0.01))
+        let sw = CLLocationCoordinate2D(latitude: minLat - dLat, longitude: minLon - dLon)
+        let ne = CLLocationCoordinate2D(latitude: maxLat + dLat, longitude: maxLon + dLon)
+        return Polygon([[
+            sw, CLLocationCoordinate2D(latitude: sw.latitude, longitude: ne.longitude), ne,
+            CLLocationCoordinate2D(latitude: ne.latitude, longitude: sw.longitude), sw,
+        ]])
+    }
+
+    /// Un pasillo a lo largo de la ruta: cuadrados de 2,4 km cada ~1 km (se solapan).
+    private static func corridor(along points: [CLLocationCoordinate2D]) -> MultiPolygon {
+        var squares: [Polygon] = []
+        var last: CLLocation?
+        for p in points {
+            let here = CLLocation(latitude: p.latitude, longitude: p.longitude)
+            if let last, here.distance(from: last) < 1_000 { continue }
+            squares.append(square(around: p, meters: 1_200))
+            last = here
+        }
+        if let end = points.last { squares.append(square(around: end, meters: 1_200)) }
+        return MultiPolygon(squares)
+    }
+
     private static func square(around center: CLLocationCoordinate2D, meters: Double) -> Polygon {
         let dLat = meters / 111_320
         let dLon = meters / (111_320 * max(cos(center.latitude * .pi / 180), 0.01))
@@ -87,5 +200,52 @@ final class MapPrefetcher {
             sw, CLLocationCoordinate2D(latitude: sw.latitude, longitude: ne.longitude), ne,
             CLLocationCoordinate2D(latitude: ne.latitude, longitude: sw.longitude), sw,
         ]])
+    }
+}
+
+/// Varias descargas de zonas a la vez: su progreso conjunto, cuándo han terminado todas y cómo
+/// cancelarlas (los avisos de TileStore llegan desde otros hilos).
+private final class RegionLoads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: Int
+    private var allOK = true
+    private var parts: [String: (done: UInt64, total: UInt64)] = [:]
+    private var cancelables: [Cancelable] = []
+    private var cancelled = false
+    var continuation: CheckedContinuation<Bool, Never>?
+
+    init(count: Int) { pending = count }
+
+    func add(_ c: Cancelable) {
+        lock.lock(); defer { lock.unlock() }
+        if cancelled { c.cancel() } else { cancelables.append(c) }
+    }
+
+    /// Apunta el progreso de una zona y devuelve el conjunto (0…1).
+    func progress(_ id: String, done: UInt64, total: UInt64) -> Double {
+        lock.lock(); defer { lock.unlock() }
+        parts[id] = (done, total)
+        let all = parts.values.reduce(UInt64(0)) { $0 + $1.total }
+        guard all > 0 else { return 0 }
+        return min(1, Double(parts.values.reduce(UInt64(0)) { $0 + $1.done }) / Double(all))
+    }
+
+    func finish(ok: Bool) {
+        lock.lock()
+        pending -= 1
+        allOK = allOK && ok
+        let done = pending == 0 ? continuation : nil
+        if pending == 0 { continuation = nil }
+        let result = allOK
+        lock.unlock()
+        done?.resume(returning: result)
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let all = cancelables
+        lock.unlock()
+        for c in all { c.cancel() }
     }
 }

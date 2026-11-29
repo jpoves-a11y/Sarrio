@@ -37,14 +37,14 @@ struct VideoExportLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 6) {
-                        ProgressBar(fraction: context.state.fraction, paused: context.state.phase == .paused)
+                        ProgressBar(fraction: context.state.fraction, paused: context.state.phase == .paused || context.state.phase == .mapReady)
                         Text(context.state.statusText)
                             .font(.sarrio(12, .medium))
                             .foregroundStyle(.white.opacity(0.7))
                     }
                 }
             } compactLeading: {
-                Image(systemName: context.state.phase == .paused ? "pause.fill" : "film")
+                Image(systemName: context.state.phase == .paused ? "pause.fill" : context.state.phase == .downloading ? "arrow.down.circle" : "film")
                     .foregroundStyle(accent)
             } compactTrailing: {
                 ProgressRing(fraction: context.state.fraction)
@@ -80,7 +80,7 @@ private struct LockScreenView: View {
                         .foregroundStyle(accent)
                         .contentTransition(.numericText(value: state.fraction))
                 }
-                ProgressBar(fraction: state.fraction, paused: state.phase == .paused)
+                ProgressBar(fraction: state.fraction, paused: state.phase == .paused || state.phase == .mapReady)
                 Text(state.statusText)
                     .font(.sarrio(12, .medium))
                     .foregroundStyle(.white.opacity(0.7))

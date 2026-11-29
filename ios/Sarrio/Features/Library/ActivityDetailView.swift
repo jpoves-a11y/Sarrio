@@ -18,7 +18,7 @@ struct ActivityDetailView: View {
     @State private var confirmDelete = false
     @State private var errorMessage: String?
     @State private var showsMap = false
-    @State private var videoJob: ReplayVideoRenderer.Job?
+    @Environment(VideoExportCenter.self) private var videoExports
     @State private var preparingVideo = false
     /// Cumbre abierta en 3D (con la ruta encima).
     @State private var summitInMap: Ascent?
@@ -99,9 +99,6 @@ struct ActivityDetailView: View {
                         .accessibilityLabel("Compartir en 3D")
                 }
             }
-        }
-        .fullScreenCover(item: $videoJob) { job in
-            ReplayVideoScreen(job: job)
         }
         .task { await load() }
         .fullScreenCover(isPresented: $showsMap) {
@@ -217,11 +214,11 @@ struct ActivityDetailView: View {
             start: activity.startAt, end: endDate ?? activity.startAt
         )
         let top = ascents.max { ($0.peak.ele ?? 0) < ($1.peak.ele ?? 0) }
-        videoJob = ReplayVideoRenderer.Job(
-            plan: plan, summits: ascents.map(\.peak), start: activity.startAt, end: endDate, weather: weather,
+        videoExports.start(ReplayVideoRenderer.Job(
+            activityId: activity.id, plan: plan, summits: ascents.map(\.peak), start: activity.startAt, end: endDate, weather: weather,
             title: top?.peak.displayName ?? activity.displayTitle,
             screenSize: UIScreen.main.bounds.size, screenScale: UIScreen.main.scale
-        )
+        ))
     }
 
     private var mapButton: some View {

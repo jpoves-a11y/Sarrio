@@ -28,6 +28,7 @@ struct SarrioApp: App {
                 .environment(services.achievements)
                 .environment(services.social)
                 .environment(services.deepLinks)
+                .environment(services.videoExports)
                 .environment(\.apiClient, services.api)
                 .environment(\.peakPackStore, services.peakPackStore)
                 .tint(Theme.Colors.accent)

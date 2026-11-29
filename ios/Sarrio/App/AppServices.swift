@@ -18,6 +18,8 @@ final class AppServices {
     let achievements: AchievementsStore
     let social: SocialStore
     let deepLinks = DeepLinks()
+    /// El vídeo 3D que se está creando (en su propia ventana, se puede minimizar)
+    let videoExports = VideoExportCenter()
 
     private init() {
         MapPrefetcher.configureCache()
@@ -110,8 +112,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let open = response.notification.request.content.userInfo["open"] as? String
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                AppServices.shared.deepLinks.tab = .friends
-                if open == "friends" { AppServices.shared.deepLinks.showFriends = true }
+                if open == "video" {
+                    // El vídeo 3D: se abre su pantalla (sigue al volver a la app)
+                    AppServices.shared.videoExports.expand()
+                } else {
+                    AppServices.shared.deepLinks.tab = .friends
+                    if open == "friends" { AppServices.shared.deepLinks.showFriends = true }
+                }
                 completionHandler()
             }
         }

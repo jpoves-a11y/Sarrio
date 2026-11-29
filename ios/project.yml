@@ -66,7 +66,8 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [remote-notification, fetch, processing]
-        BGTaskSchedulerPermittedIdentifiers: [$(SARRIO_BUNDLE_ID).refresh, $(SARRIO_BUNDLE_ID).sync]
+        # .video.*: la descarga del mapa del vídeo 3D sigue con la app fuera (tarea continua de iOS 26)
+        BGTaskSchedulerPermittedIdentifiers: [$(SARRIO_BUNDLE_ID).refresh, $(SARRIO_BUNDLE_ID).sync, $(SARRIO_BUNDLE_ID).video.*]
         ITSAppUsesNonExemptEncryption: false
         MBXAccessToken: $(MAPBOX_ACCESS_TOKEN)
         SarrioAPIBaseURL: $(SARRIO_API_BASE_URL)

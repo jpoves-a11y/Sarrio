@@ -33,7 +33,7 @@ struct ActivityReplayView: View {
     @State private var progress = ReplayProgress()
     @State private var playToken = 0
     @State private var weather = ReplayWeather()
-    @State private var videoJob: ReplayVideoRenderer.Job?
+    @Environment(VideoExportCenter.self) private var videoExports
 
     init(activityId: String, segments: [[TrackPoint]], summits: [PeakRef], start: Date? = nil, end: Date? = nil,
          height: CGFloat? = 380, onExpand: (() -> Void)? = nil) {
@@ -60,7 +60,7 @@ struct ActivityReplayView: View {
                 ReplayLoadingCover(progress: progress)
                     .ignoresSafeArea(edges: height == nil ? .all : [])
                 ReplayChrome(plan: plan, progress: progress, weather: weather, onReplay: { playToken += 1 }, onExpand: onExpand,
-                             onVideo: { videoJob = makeVideoJob(plan) })
+                             onVideo: { videoExports.start(makeVideoJob(plan)) })
             } else {
                 Rectangle().fill(Theme.Colors.separator)
                     .overlay(Text("Esta actividad no tiene ruta").font(.sarrio(15)).foregroundStyle(Theme.Colors.textSecondary))
@@ -73,15 +73,12 @@ struct ActivityReplayView: View {
             weather = await ReplayWeatherLoader.load(activityId: activityId, center: plan.center.coordinate, start: start, end: end ?? start)
         }
         .accessibilityLabel("Animación de la ruta en 3D")
-        .fullScreenCover(item: $videoJob) { job in
-            ReplayVideoScreen(job: job)
-        }
     }
 
     private func makeVideoJob(_ plan: ReplayPlan) -> ReplayVideoRenderer.Job {
         let top = summits.max { ($0.ele ?? 0) < ($1.ele ?? 0) }
         return ReplayVideoRenderer.Job(
-            plan: plan, summits: summits, start: start, end: end, weather: weather,
+            activityId: activityId, plan: plan, summits: summits, start: start, end: end, weather: weather,
             title: top?.displayName ?? "tu ruta",
             screenSize: UIScreen.main.bounds.size, screenScale: UIScreen.main.scale
         )

@@ -94,6 +94,25 @@ final class MapLoadState {
         return false
     }
 
+    /// Para el vídeo: espera a que Mapbox termine un fotograma completo dibujado después de mover la
+    /// cámara (o quede en reposo) y luego un refresco más, para que ya esté presentado en pantalla y la
+    /// captura no salga atrasada. Si no hay nada que dibujar (la cámara no cambió), sale enseguida.
+    func settleFresh(clock: FrameClock, maxSeconds: Double) async -> Bool {
+        let startFrames = frames, startComplete = completeFrames, startIdles = idles
+        let maxRefreshes = max(2, Int((maxSeconds * Double(clock.rate)).rounded()))
+        var refreshes = 0
+        var completeAt: Int?
+        while refreshes < maxRefreshes {
+            await clock.next()
+            if Task.isCancelled { return false }
+            refreshes += 1
+            if completeAt == nil, completeFrames > startComplete || idles > startIdles { completeAt = refreshes }
+            if let completeAt, refreshes > completeAt { return true }
+            if frames == startFrames && refreshes >= 3 { return true }
+        }
+        return false
+    }
+
     /// Pasa el mapa por `cameras` (cada una hasta que Mapbox la tiene cargada y dibujada: hasta 4 s,
     /// la primera, amplia, hasta 5 s) y luego por `warm`, las del arranque, para que sean las más
     /// frescas. Tras tres vistas seguidas que no cargan con errores (sin red) deja de esperar.

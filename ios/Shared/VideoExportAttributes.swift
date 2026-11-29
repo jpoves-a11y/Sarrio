@@ -6,6 +6,10 @@ import Foundation
 /// Se compila en la app (que la inicia, la actualiza y la termina) y en la extensión SarrioLive (que la dibuja).
 struct VideoExportAttributes: ActivityAttributes {
     enum Phase: String, Codable, Hashable {
+        /// Descargando el mapa de la ruta (sigue con la app fuera)
+        case downloading
+        /// El mapa ya está; el vídeo se dibuja al volver a la app
+        case mapReady
         /// Cargando el mapa antes del primer fotograma
         case loading
         case rendering
@@ -32,6 +36,8 @@ extension VideoExportAttributes.ContentState {
 
     var statusText: String {
         switch phase {
+        case .downloading: "Descargando el mapa…"
+        case .mapReady: "Mapa listo · abre Sarrio para crear el vídeo"
         case .loading: "Cargando el mapa…"
         case .rendering:
             if let remaining, remaining > 0 {
