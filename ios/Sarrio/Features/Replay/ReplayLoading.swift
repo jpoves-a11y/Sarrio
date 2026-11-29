@@ -111,6 +111,11 @@ final class MapLoadState {
         let all = cameras + warm
         var failing = 0
         for (index, camera) in all.enumerated() {
+            // Fuera de la app el mapa no se dibuja: se espera a volver (si no, cargaría a medias)
+            while UIApplication.shared.applicationState != .active {
+                if Task.isCancelled { return false }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
             scene.setCamera(camera)
             let warming = index >= cameras.count
             let errorsBefore = errors
