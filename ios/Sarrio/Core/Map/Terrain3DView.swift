@@ -77,7 +77,7 @@ struct Terrain3DView: UIViewRepresentable {
             cover.frame = mapView.bounds
             cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             mapView.addSubview(cover)
-            mapView.mapboxMap.loadStyle(.standardSatellite) { [weak self] _ in
+            mapView.mapboxMap.loadStyle(ReplayScene.mapStyle) { [weak self] _ in
                 MainActor.assumeIsolated { self?.styleLoaded() }
             }
             setCamera(heading: baseHeading)
@@ -115,6 +115,7 @@ struct Terrain3DView: UIViewRepresentable {
                 try? map.setStyleImportConfigProperty(for: "basemap", config: key, value: value)
             }
             ReplayScene.addTerrain(to: map)
+            ReplayScene.addRealism(to: map)
             drawnKey = ""
             drawOverlays()
             prepareAndReveal()

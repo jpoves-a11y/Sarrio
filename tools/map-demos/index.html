@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sarrio · demos de mapa</title>
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.17.0/mapbox-gl.css" rel="stylesheet">
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.17.0/mapbox-gl.js"></script>
+<style>
+  html, body, #map { margin: 0; width: 100%; height: 100%; background: #000; }
+  #label { position: absolute; top: 18px; left: 18px; padding: 8px 12px; border-radius: 4px;
+           background: rgba(0,0,0,.55); color: #fff; font: 600 15px -apple-system, Helvetica, Arial, sans-serif; z-index: 2; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="label"></div>
+<script>
+// Variantes que comparamos (las mismas que en la app):
+//   current   → Standard Satellite, relieve ×1,3 (lo de ahora)
+//   realistic → relieve ×1,1, sombreado de relieve sutil y profundidad aérea
+//   trees     → Standard con árboles 3D y el satélite debajo, más lo anterior
+//   weather   → «realistic» con nieve 3D (primera mitad) y lluvia 3D (segunda)
+const params = new URLSearchParams(location.search);
+const variant = params.get('variant') || 'current';
+mapboxgl.accessToken = params.get('token');
+const labels = {
+  current: 'Ahora · relieve ×1,3',
+  realistic: 'Relieve fiel ×1,1 · sombreado · atmósfera',
+  trees: 'Árboles 3D sobre el satélite',
+  weather: 'Nieve y lluvia 3D',
+};
+document.getElementById('label').textContent = labels[variant] || variant;
+
+const realistic = variant !== 'current';
+const trees = variant === 'trees';
+window.ready = false;
+
+fetch('route.json').then(r => r.json()).then(route => {
+  const coords = route.coordinates;
+  // Distancias acumuladas (m) para recorrer la ruta por fracción
+  const R = 6371000, rad = Math.PI / 180;
+  const dist = (a, b) => {
+    const dLat = (b[1] - a[1]) * rad, dLon = (b[0] - a[0]) * rad;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  };
+  const cum = [0];
+  for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + dist(coords[i - 1], coords[i]));
+  const total = cum[cum.length - 1];
+  const pointAt = (d) => {
+    let i = 1;
+    while (i < cum.length - 1 && cum[i] < d) i++;
+    const t = (d - cum[i - 1]) / Math.max(1, cum[i] - cum[i - 1]);
+    const a = coords[i - 1], b = coords[i];
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  };
+  const bearing = (a, b) => {
+    const y = Math.sin((b[0] - a[0]) * rad) * Math.cos(b[1] * rad);
+    const x = Math.cos(a[1] * rad) * Math.sin(b[1] * rad) - Math.sin(a[1] * rad) * Math.cos(b[1] * rad) * Math.cos((b[0] - a[0]) * rad);
+    return Math.atan2(y, x) / rad;
+  };
+
+  const map = new mapboxgl.Map({
+    container: 'map',
+    style: trees ? 'mapbox://styles/mapbox/standard' : 'mapbox://styles/mapbox/standard-satellite',
+    config: { basemap: trees
+      ? { lightPreset: 'day', show3dObjects: true, show3dTrees: true, show3dBuildings: true, show3dLandmarks: false,
+          showRoadsAndTransit: false, showPedestrianRoads: false, showPointOfInterestLabels: false, showTransitLabels: false, showRoadLabels: false }
+      : { lightPreset: 'day', showPointOfInterestLabels: false, showTransitLabels: false, showRoadLabels: false } },
+    center: coords[0], zoom: 13.6, pitch: 66, bearing: 200,
+    preserveDrawingBuffer: true,
+    attributionControl: true,
+    fadeDuration: 0,
+  });
+  window.map = map;
+
+  map.on('style.load', () => {
+    map.addSource('dem', { type: 'raster-dem', url: 'mapbox://mapbox.mapbox-terrain-dem-v1', tileSize: 512 });
+    map.setTerrain({ source: 'dem', exaggeration: realistic ? 1.1 : 1.3 });
+    if (trees) {
+      map.addSource('satellite', { type: 'raster', url: 'mapbox://mapbox.satellite', tileSize: 512 });
+      map.addLayer({ id: 'satellite', type: 'raster', source: 'satellite', slot: 'bottom' });
+    }
+    if (realistic) {
+      map.addSource('hillshade-dem', { type: 'raster-dem', url: 'mapbox://mapbox.mapbox-terrain-dem-v1', tileSize: 512 });
+      map.addLayer({
+        id: 'hillshade', type: 'hillshade', source: 'hillshade-dem', slot: 'bottom',
+        paint: {
+          'hillshade-shadow-color': 'rgba(13, 20, 41, 0.26)',
+          'hillshade-highlight-color': 'rgba(255, 255, 255, 0.06)',
+          'hillshade-accent-color': 'rgba(13, 20, 41, 0.18)',
+          'hillshade-exaggeration': 0.45,
+          'hillshade-illumination-anchor': 'map',
+        },
+      });
+      map.setFog({ range: [1.5, 14], 'horizon-blend': 0.08 });
+    }
+    // La ruta (borde blanco, línea de acento) y la cima
+    map.addSource('route', { type: 'geojson', lineMetrics: true, data: { type: 'Feature', geometry: { type: 'LineString', coordinates: coords } } });
+    map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+                   paint: { 'line-color': '#ffffff', 'line-width': 7, 'line-emissive-strength': 1 } });
+    map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+                   paint: { 'line-color': '#E66A29', 'line-width': 4, 'line-emissive-strength': 1,
+                            'line-trim-offset': [0, 0] } });
+    map.addSource('summit', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Point', coordinates: route.summit.slice(0, 2) } } });
+    map.addLayer({ id: 'summit', type: 'circle', source: 'summit',
+                   paint: { 'circle-radius': 7, 'circle-color': '#E66A29', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5,
+                            'circle-emissive-strength': 1, 'circle-pitch-alignment': 'map' } });
+    map.addSource('hiker', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Point', coordinates: coords[0] } } });
+    map.addLayer({ id: 'hiker', type: 'circle', source: 'hiker',
+                   paint: { 'circle-radius': 8, 'circle-color': '#E66A29', 'circle-stroke-color': '#fff', 'circle-stroke-width': 3,
+                            'circle-emissive-strength': 1 } });
+  });
+
+  map.once('idle', () => { window.ready = true; });
+
+  // Coloca el fotograma `f` (0…1): el montañero en su punto de la ruta, la ruta recorrida hasta él,
+  // la cámara siguiéndole desde atrás (como el replay de la app). Resuelve cuando todo está cargado.
+  window.setFrame = (f) => new Promise((resolve) => {
+    const d = total * Math.min(1, Math.max(0, f));
+    const here = pointAt(d);
+    const ahead = pointAt(Math.min(total, d + 400));
+    const behind = pointAt(Math.max(0, d - 400));
+    const heading = bearing(behind, ahead);
+    map.getSource('hiker').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: here } });
+    map.setPaintProperty('route-line', 'line-trim-offset', [Math.min(0.999, d / total), 1]);
+    if (variant === 'weather') {
+      if (f < 0.5) {
+        map.setRain(null);
+        map.setSnow({ density: 0.85, intensity: 0.9, opacity: 1 });
+      } else {
+        map.setSnow(null);
+        map.setRain({ density: 0.8, intensity: 1, opacity: 0.7 });
+      }
+    }
+    map.jumpTo({ center: here, zoom: 14.2, pitch: 64, bearing: heading + 8 * Math.sin(f * Math.PI * 2) });
+    const started = performance.now();
+    const check = () => {
+      if ((map.loaded() && map.areTilesLoaded()) || performance.now() - started > 20000) {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+      } else {
+        setTimeout(check, 60);
+      }
+    };
+    setTimeout(check, 30);
+  });
+});
+</script>
+</body>
+</html>

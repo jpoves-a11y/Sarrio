@@ -72,7 +72,66 @@ final class ReplayScene {
         mapView.gestures.options.quickZoomEnabled = on
     }
 
-    /// Carga Standard Satellite con relieve y pone la ruta encima. `isReady` al terminar.
+    // MARK: Estilo del mapa 3D
+
+    /// Exageración del relieve en los mapas cercanos: casi la real, para que cada pico tenga su forma
+    /// (antes ×1,3, que afilaba las cumbres). El globo, que se ve de lejos, exagera más.
+    static let terrainExaggeration = 1.1
+    /// Ajustes → «Árboles 3D (experimental)»: estilo Standard (con árboles 3D) y el satélite debajo.
+    static let trees3DKey = "map.trees3D"
+    static var trees3D: Bool { UserDefaults.standard.bool(forKey: trees3DKey) }
+    /// El estilo de los mapas 3D de montaña.
+    static var mapStyle: StyleURI { trees3D ? .standard : .standardSatellite }
+    private static let satelliteSource = "sarrio-satellite"
+    private static let satelliteLayer = "sarrio-satellite"
+    private static let hillshadeSource = "sarrio-hillshade-dem"
+    private static let hillshadeLayer = "sarrio-hillshade"
+
+    /// Lo que hace más realista cualquier mapa 3D de montaña, con el estilo ya cargado:
+    /// - con árboles 3D: los árboles y edificios de Standard, sin carreteras, y el satélite debajo;
+    /// - un sombreado de relieve sutil sobre el satélite (marca crestas y canales);
+    /// - una atmósfera que difumina las montañas lejanas hacia el horizonte (profundidad aérea).
+    static func addRealism(to map: StyleManager) {
+        if trees3D {
+            for (key, value) in ["show3dObjects": true, "show3dTrees": true, "show3dBuildings": true, "show3dLandmarks": false,
+                                 "showRoadsAndTransit": false, "showPedestrianRoads": false] as [String: Any] {
+                try? map.setStyleImportConfigProperty(for: "basemap", config: key, value: value)
+            }
+            if !map.sourceExists(withId: satelliteSource) {
+                var satellite = RasterSource(id: satelliteSource)
+                satellite.url = "mapbox://mapbox.satellite"
+                satellite.tileSize = 512
+                try? map.addSource(satellite)
+            }
+            if !map.layerExists(withId: satelliteLayer) {
+                // Encima del suelo de Standard y debajo de los árboles y edificios 3D
+                var layer = RasterLayer(id: satelliteLayer, source: satelliteSource)
+                layer.slot = .bottom
+                try? map.addLayer(layer)
+            }
+        }
+        if !map.sourceExists(withId: hillshadeSource) {
+            var dem = RasterDemSource(id: hillshadeSource)
+            dem.url = "mapbox://mapbox.mapbox-terrain-dem-v1"
+            dem.tileSize = 512
+            try? map.addSource(dem)
+        }
+        if !map.layerExists(withId: hillshadeLayer) {
+            var shade = HillshadeLayer(id: hillshadeLayer, source: hillshadeSource)
+            shade.slot = .bottom
+            shade.hillshadeShadowColor = .constant(StyleColor(UIColor(red: 0.05, green: 0.08, blue: 0.16, alpha: 0.26)))
+            shade.hillshadeHighlightColor = .constant(StyleColor(UIColor(white: 1, alpha: 0.06)))
+            shade.hillshadeAccentColor = .constant(StyleColor(UIColor(red: 0.05, green: 0.08, blue: 0.16, alpha: 0.18)))
+            shade.hillshadeExaggeration = .constant(0.45)
+            shade.hillshadeIlluminationAnchor = .constant(.map)
+            try? map.addLayer(shade)
+        }
+        // Profundidad aérea: las cumbres lejanas se aclaran hacia el horizonte, sin tapar las cercanas
+        try? map.setAtmosphereProperty("range", value: [1.5, 14])
+        try? map.setAtmosphereProperty("horizon-blend", value: 0.08)
+    }
+
+    /// Carga el estilo 3D de montaña con relieve y pone la ruta encima. `isReady` al terminar.
     func install(on mapView: MapView) {
         self.mapView = mapView
         isReady = false
@@ -89,7 +148,7 @@ final class ReplayScene {
         mapView.bringSubviewToFront(wetGlass)
 
         lightPreset = sunPreset(atFraction: 0) ?? "day"
-        let style: StyleURI = .standardSatellite
+        let style = Self.mapStyle
         if mapView.mapboxMap.styleURI == style && mapView.mapboxMap.isStyleLoaded {
             addRoute(to: mapView)
             return
@@ -102,8 +161,8 @@ final class ReplayScene {
         }
     }
 
-    /// Relieve 3D (exagerado un poco: las montañas se leen mejor) en cualquier mapa de Mapbox.
-    static func addTerrain(to map: StyleManager, exaggeration: Double = 1.3) {
+    /// Relieve 3D en cualquier mapa de Mapbox (casi sin exagerar, salvo que se pida).
+    static func addTerrain(to map: StyleManager, exaggeration: Double = terrainExaggeration) {
         if !map.sourceExists(withId: demSource) {
             var dem = RasterDemSource(id: demSource)
             dem.url = "mapbox://mapbox.mapbox-terrain-dem-v1"
@@ -132,6 +191,7 @@ final class ReplayScene {
             try? map.removeSource(withId: source)
         }
         Self.addTerrain(to: map)
+        Self.addRealism(to: map)
 
         let coordinates = plan.points.map(\.coordinate)
         var route = GeoJSONSource(id: Self.routeSource)
@@ -197,6 +257,8 @@ final class ReplayScene {
         }
 
         isReady = true
+        // Otra vez el tiempo (ya con el mapa listo: la lluvia y la nieve 3D necesitan el estilo)
+        weatherKey = ""
         applyWeather(at: date(atFraction: 0))
         let distance = drawn
         drawn = -1
@@ -319,6 +381,31 @@ final class ReplayScene {
         guard key != weatherKey else { return }
         weatherKey = key
         wetGlass.setWeather(kind, level: level, fog: fog)
+        applyPrecipitation(kind, level: level)
+    }
+
+    /// Lluvia o nieve en 3D sobre el valle (partículas de Mapbox), además de las gotas del cristal.
+    private func applyPrecipitation(_ kind: ReplayWeatherHour.Kind, level: Double) {
+        guard isReady, let map = mapView?.mapboxMap else { return }
+        switch kind {
+        case .rain:
+            var rain = Rain()
+            rain.density = .constant(0.35 + 0.55 * level)
+            rain.intensity = .constant(0.6 + 0.4 * level)
+            rain.opacity = .constant(0.45 + 0.3 * level)
+            try? map.removeSnow()
+            try? map.setRain(rain)
+        case .snow:
+            var snow = Snow()
+            snow.density = .constant(0.35 + 0.6 * level)
+            snow.intensity = .constant(0.5 + 0.4 * level)
+            snow.opacity = .constant(0.7 + 0.3 * level)
+            try? map.removeRain()
+            try? map.setSnow(snow)
+        default:
+            try? map.removeRain()
+            try? map.removeSnow()
+        }
     }
 }
 

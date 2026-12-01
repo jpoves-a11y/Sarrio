@@ -105,7 +105,7 @@ final class RouteSnapshotRenderer {
                              "showPlaceLabels": false] as [String: Any] {
             try? snapshotter.setStyleImportConfigProperty(for: "basemap", config: key, value: value)
         }
-        ReplayScene.addTerrain(to: snapshotter, exaggeration: 1.4)
+        ReplayScene.addTerrain(to: snapshotter, exaggeration: 1.2)
 
         // El recorrido: halo blanco ancho, línea de acento encima
         var source = GeoJSONSource(id: "feed-route")
