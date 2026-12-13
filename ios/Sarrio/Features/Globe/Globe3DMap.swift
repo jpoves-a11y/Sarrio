@@ -243,16 +243,16 @@ struct Globe3DMap: UIViewRepresentable {
         // MARK: Ramilletes y su contador
 
         /// Tamaño de las banderas y de la placa a cada zoom: (zoom, banderas, placa).
-        private static let sizeStops: [(zoom: Double, flag: Double, badge: Double)] = [(2, 0.55, 0.8), (8, 0.8, 0.9), (12, 1.0, 1.0)]
+        private nonisolated static let sizeStops: [(zoom: Double, flag: Double, badge: Double)] = [(2, 0.55, 0.8), (8, 0.8, 0.9), (12, 1.0, 1.0)]
         /// Los ramilletes crecen con el grupo: ×1 hasta 4 cumbres, ×1,12 hasta 19 y ×1,25 desde 20.
-        private static let groupSteps: [(from: Double, factor: Double)] = [(5, 1.12), (20, 1.25)]
+        private nonisolated static let groupSteps: [(from: Double, factor: Double)] = [(5, 1.12), (20, 1.25)]
         private static var groupFactor: Exp {
             Exp(operator: .step, arguments: [.expression(Exp(.get) { "point_count" }), .number(1)]
                 + groupSteps.flatMap { [Exp.Argument.number($0.from), .number($0.factor)] })
         }
         /// Esquina inferior izquierda de la placa respecto al pie del ramillete (puntos de la imagen a
         /// tamaño 1): junto a la punta del paño, a media altura.
-        private static let badgeCorner = (x: 20.0, y: -33.0)
+        private nonisolated static let badgeCorner = (x: 20.0, y: -33.0)
 
         /// Una interpolación por zoom con lo que dé `value` para el tamaño de las banderas y de la placa
         /// en cada parada.
