@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lt, lte } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AppBindings } from "../env";
 import type { Db } from "../db/client";
@@ -31,7 +31,74 @@ export type FeedEntry = {
   ascents?: Awaited<ReturnType<typeof ascentsWithPeaks>>;
   badge?: { id: string; name: string; description: string; tier: string; category: string; icon: string };
   challenge?: { id: string; slug: string | null; title: string; kind: string; badgeId: string | null; official: boolean };
+  /** Emblemas y retos conseguidos con esta salida (van debajo, no como publicaciones sueltas). */
+  achievements?: FeedEntry[];
 };
+
+/** Emblemas y retos que llegan con una salida se guardan en la misma subida: misma hora de llegada. */
+const GROUP_WINDOW_MS = 2 * 60_000;
+const childKinds: FeedRow["kind"][] = ["badge", "challenge_completed"];
+
+/**
+ * Para cada emblema o reto, la salida con la que llegó: el elemento `activity` del mismo usuario
+ * insertado más cerca en el tiempo (como mucho a 2 min). Devuelve hijo → padre.
+ */
+async function parentsOf(db: Db, children: FeedRow[]): Promise<Map<string, FeedRow>> {
+  const out = new Map<string, FeedRow>();
+  const timed = children.filter((c) => c.insertedAt);
+  if (!timed.length) return out;
+  const times = timed.map((c) => c.insertedAt!.getTime());
+  const candidates = await db
+    .select()
+    .from(feedItems)
+    .where(
+      and(
+        eq(feedItems.kind, "activity"),
+        inArray(feedItems.actorId, [...new Set(timed.map((c) => c.actorId))]),
+        gte(feedItems.insertedAt, new Date(Math.min(...times) - GROUP_WINDOW_MS)),
+        lte(feedItems.insertedAt, new Date(Math.max(...times) + GROUP_WINDOW_MS)),
+      ),
+    );
+  for (const child of timed) {
+    const t = child.insertedAt!.getTime();
+    let best: FeedRow | undefined;
+    for (const p of candidates) {
+      if (p.actorId !== child.actorId || !p.insertedAt) continue;
+      const d = Math.abs(p.insertedAt.getTime() - t);
+      if (d <= GROUP_WINDOW_MS && (!best || d < Math.abs(best.insertedAt!.getTime() - t))) best = p;
+    }
+    if (best) out.set(child.id, best);
+  }
+  return out;
+}
+
+/** Los emblemas y retos que llegaron con estas salidas (hijo → padre), visibles para quien mira. */
+async function childrenOf(db: Db, viewerId: string, parents: FeedRow[]): Promise<Map<string, FeedRow[]>> {
+  const out = new Map<string, FeedRow[]>();
+  const timed = parents.filter((p) => p.kind === "activity" && p.insertedAt);
+  if (!timed.length) return out;
+  const times = timed.map((p) => p.insertedAt!.getTime());
+  const rows = await db
+    .select()
+    .from(feedItems)
+    .where(
+      and(
+        inArray(feedItems.kind, childKinds),
+        inArray(feedItems.actorId, [...new Set(timed.map((p) => p.actorId))]),
+        gte(feedItems.insertedAt, new Date(Math.min(...times) - GROUP_WINDOW_MS)),
+        lte(feedItems.insertedAt, new Date(Math.max(...times) + GROUP_WINDOW_MS)),
+      ),
+    );
+  const visible = rows.filter((r) => r.actorId === viewerId || r.visibility !== "private");
+  const parentOf = await parentsOf(db, visible);
+  const wanted = new Set(timed.map((p) => p.id));
+  for (const child of visible) {
+    const parent = parentOf.get(child.id);
+    if (!parent || !wanted.has(parent.id)) continue;
+    out.set(parent.id, [...(out.get(parent.id) ?? []), child]);
+  }
+  return out;
+}
 
 /** El elemento del feed, si quien mira puede verlo. */
 export async function visibleFeedItem(db: Db, viewerId: string, id: string): Promise<FeedRow | null> {
@@ -187,8 +254,26 @@ feedRoutes.get("/", async (c) => {
     .limit(limit);
   // Con amigos solo se ve lo que no es privado
   const visible = rows.filter((r) => r.actorId === me || r.visibility !== "private");
+  // Emblemas y retos que llegaron con una salida visible van debajo de ella, no sueltos
+  const parentOf = await parentsOf(db, visible.filter((r) => childKinds.includes(r.kind)));
+  const shownParent = (p: FeedRow) => p.actorId === me || p.visibility !== "private";
+  const standalone = visible.filter((r) => {
+    const parent = parentOf.get(r.id);
+    return !parent || !shownParent(parent);
+  });
+  const children = await childrenOf(db, me, standalone);
+  const allChildren = [...children.values()].flat();
+  const hydratedChildren = new Map((await hydrateFeed(db, me, allChildren)).map((e) => [e.id, e]));
+  const entries = (await hydrateFeed(db, me, standalone)).map((entry) => {
+    const kids = (children.get(entry.id) ?? [])
+      .map((k) => hydratedChildren.get(k.id))
+      .filter((k): k is FeedEntry => !!k)
+      // Primero las Leyendas y los emblemas, luego los retos
+      .sort((a, b) => Number(b.badge?.tier === "legend") - Number(a.badge?.tier === "legend") || Number(!!a.challenge) - Number(!!b.challenge));
+    return kids.length ? { ...entry, achievements: kids } : entry;
+  });
   return c.json({
-    items: await hydrateFeed(db, me, visible),
+    items: entries,
     nextBefore: rows.length === limit ? rows[rows.length - 1]!.createdAt.getTime() : null,
   });
 });

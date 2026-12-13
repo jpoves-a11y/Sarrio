@@ -1,0 +1,8 @@
+{
+  "name": "sarrio-map-demos",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.49.1"
+  }
+}

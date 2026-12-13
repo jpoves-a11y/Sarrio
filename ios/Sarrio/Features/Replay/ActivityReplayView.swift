@@ -33,6 +33,7 @@ struct ActivityReplayView: View {
     @State private var progress = ReplayProgress()
     @State private var playToken = 0
     @State private var weather = ReplayWeather()
+    @Environment(VideoExportCenter.self) private var videoExports
 
     init(activityId: String, segments: [[TrackPoint]], summits: [PeakRef], start: Date? = nil, end: Date? = nil,
          height: CGFloat? = 380, onExpand: (() -> Void)? = nil) {
@@ -58,7 +59,8 @@ struct ActivityReplayView: View {
                 .ignoresSafeArea(edges: height == nil ? .all : [])
                 ReplayLoadingCover(progress: progress)
                     .ignoresSafeArea(edges: height == nil ? .all : [])
-                ReplayChrome(plan: plan, progress: progress, weather: weather, onReplay: { playToken += 1 }, onExpand: onExpand)
+                ReplayChrome(plan: plan, progress: progress, weather: weather, onReplay: { playToken += 1 }, onExpand: onExpand,
+                             onVideo: { videoExports.start(makeVideoJob(plan)) })
             } else {
                 Rectangle().fill(Theme.Colors.separator)
                     .overlay(Text("Esta actividad no tiene ruta").font(.sarrio(15)).foregroundStyle(Theme.Colors.textSecondary))
@@ -71,6 +73,15 @@ struct ActivityReplayView: View {
             weather = await ReplayWeatherLoader.load(activityId: activityId, center: plan.center.coordinate, start: start, end: end ?? start)
         }
         .accessibilityLabel("Animación de la ruta en 3D")
+    }
+
+    private func makeVideoJob(_ plan: ReplayPlan) -> ReplayVideoRenderer.Job {
+        let top = summits.max { ($0.ele ?? 0) < ($1.ele ?? 0) }
+        return ReplayVideoRenderer.Job(
+            activityId: activityId, plan: plan, summits: summits, start: start, end: end, weather: weather,
+            title: top?.displayName ?? "tu ruta",
+            screenSize: UIScreen.main.bounds.size, screenScale: UIScreen.main.scale
+        )
     }
 }
 
@@ -322,6 +333,7 @@ private struct ReplayChrome: View {
     let weather: ReplayWeather
     var onReplay: () -> Void
     var onExpand: (() -> Void)?
+    var onVideo: (() -> Void)?
 
     var body: some View {
         let distance = plan.length * progress.fraction
@@ -342,6 +354,12 @@ private struct ReplayChrome: View {
                     roundButton("arrow.up.left.and.arrow.down.right", action: onExpand)
                 }
             }
+            // La marca en su propia fila, a la derecha: a pantalla completa la X ocupa la esquina
+            HStack {
+                Spacer()
+                SarrioWatermark(height: 34)
+            }
+            .padding(.top, Theme.Spacing.s)
             Spacer()
             if plan.elevations.contains(where: { $0 != nil }) {
                 // Solo la línea, sin fondo ni marco: gruesa y con sombra para leerse sobre el mapa
@@ -350,15 +368,21 @@ private struct ReplayChrome: View {
                     .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
             }
             HStack {
-                if weather.hasWeather, let url = weather.legalURL {
-                    Link(destination: url) {
-                        Label("Tiempo", systemImage: "apple.logo")
-                            .labelStyle(.titleAndIcon)
-                            .font(.sarrio(11, .semibold))
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
+                if weather.hasWeather, weather.legalURL != nil {
+                    AppleWeatherMark(onDark: true)
                 }
                 Spacer()
+                if progress.isFinished, let onVideo {
+                    Button(action: onVideo) {
+                        Label("Vídeo", systemImage: "square.and.arrow.up")
+                            .font(.sarrio(14, .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
+                            .elevation(.medium)
+                    }
+                    .transition(.scale.combined(with: .opacity))
+                }
                 if progress.isFinished {
                     Button(action: onReplay) {
                         Label("Repetir", systemImage: "arrow.counterclockwise")
@@ -472,5 +496,24 @@ struct ElevationProfileView: View {
             context.fill(Path(ellipseIn: CGRect(x: marker.x - 4.5, y: marker.y - 4.5, width: 9, height: 9)), with: .color(.white))
             context.stroke(Path(ellipseIn: CGRect(x: marker.x - 4.5, y: marker.y - 4.5, width: 9, height: 9)), with: .color(Theme.Colors.accent), lineWidth: 2)
         }
+    }
+}
+
+
+/// Marca de agua de Sarrio sobre el replay: el sarrio y la palabra, en claro y con sombra.
+struct SarrioWatermark: View {
+    var height: CGFloat = 30
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image("SarrioMark").resizable().scaledToFit().frame(height: height)
+            Image("Wordmark").resizable().scaledToFit().frame(height: height * 0.62)
+        }
+        .environment(\.colorScheme, .dark)
+        .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+        .shadow(color: .black.opacity(0.25), radius: 10)
+        .padding(.top, 6)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 }

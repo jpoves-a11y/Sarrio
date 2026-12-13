@@ -15,10 +15,22 @@ struct ActivityWeatherSection: View {
     @State private var summary: WeatherSummary?
     @State private var legalURL: URL?
     @State private var failure: String?
+    @State private var loading = true
 
     var body: some View {
-        Group {
-            if let summary {
+        // Un VStack siempre presente: un Group vacío no existe y su .task no llega a ejecutarse
+        VStack(alignment: .leading, spacing: 0) {
+            if loading {
+                VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+                    SectionHeader(title: "El tiempo")
+                    HStack(spacing: Theme.Spacing.s) {
+                        ProgressView().controlSize(.small)
+                        Text("Cargando el tiempo de la salida…")
+                            .font(.sarrio(13))
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                }
+            } else if let summary {
                 VStack(alignment: .leading, spacing: Theme.Spacing.m) {
                     SectionHeader(title: "El tiempo")
                     bar(summary)
@@ -39,13 +51,7 @@ struct ActivityWeatherSection: View {
                             .font(.sarrio(14, .medium))
                             .foregroundStyle(Theme.Colors.textPrimary)
                     }
-                    if let legalURL {
-                        Link(destination: legalURL) {
-                            Label("Datos: Apple Weather", systemImage: "apple.logo")
-                                .font(.sarrio(11, .medium))
-                                .foregroundStyle(Theme.Colors.textSecondary)
-                        }
-                    }
+                    if legalURL != nil { AppleWeatherMark() }
                 }
                 .transition(.opacity)
             } else if let failure {
@@ -60,12 +66,14 @@ struct ActivityWeatherSection: View {
                 .transition(.opacity)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: activityId) {
             let loaded = await ActivityWeatherLoader.load(activityId: activityId, center: center, start: start, end: end, summitAt: summit?.at)
             withAnimation(Theme.Motion.spring) {
                 summary = loaded.summary
                 legalURL = loaded.legalURL
                 failure = loaded.failure
+                loading = false
             }
         }
     }
@@ -173,5 +181,38 @@ enum ActivityWeatherLoader {
         case .snow, .heavySnow, .flurries, .blowingSnow, .blizzard, .sleet, .freezingDrizzle, .freezingRain, .hail, .wintryMix, .frigid: .snow
         default: .cloudy
         }
+    }
+}
+
+
+/// Atribución obligatoria de WeatherKit: la marca oficial de Apple Weather (la imagen que da Apple,
+/// clara u oscura según el fondo) y el enlace a su página legal.
+struct AppleWeatherMark: View {
+    /// Sobre un fondo oscuro (el replay): marca clara.
+    var onDark = false
+    @Environment(\.colorScheme) private var scheme
+    @State private var attribution: WeatherAttribution?
+
+    var body: some View {
+        Group {
+            if let attribution {
+                Link(destination: attribution.legalPageURL) {
+                    HStack(spacing: 6) {
+                        AsyncImage(url: (onDark || scheme == .dark) ? attribution.combinedMarkDarkURL : attribution.combinedMarkLightURL) { image in
+                            image.resizable().scaledToFit()
+                        } placeholder: {
+                            Text("Apple Weather").font(.sarrio(11, .semibold))
+                        }
+                        .frame(height: 12)
+                        Text("Fuentes legales")
+                            .font(.sarrio(11, .medium))
+                            .underline()
+                    }
+                    .foregroundStyle(onDark ? Color.white.opacity(0.85) : Theme.Colors.textSecondary)
+                }
+                .accessibilityLabel("Datos de Apple Weather. Fuentes legales")
+            }
+        }
+        .task { attribution = try? await WeatherService.shared.attribution }
     }
 }

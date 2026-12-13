@@ -76,7 +76,9 @@ final class MapLoadState {
 
     /// Espera a que el mapa muestre lo último que se puso: al menos `minRefreshes` refrescos y luego
     /// hasta que Mapbox haya dibujado un fotograma completo (o quede en reposo). Como mucho `maxSeconds`.
-    func settle(clock: FrameClock, maxSeconds: Double, minRefreshes: Int = 2) async -> Bool {
+    /// `completeFrames`: fotogramas completos a esperar tras el cambio. El vídeo pide 1: Mapbox dibuja en
+    /// el hilo principal, así que cualquier fotograma terminado después de mover la cámara ya la tiene.
+    func settle(clock: FrameClock, maxSeconds: Double, minRefreshes: Int = 2, completeFrames needed: Int = 2) async -> Bool {
         let startFrames = frames, startComplete = completeFrames, startIdles = idles
         let maxRefreshes = max(minRefreshes, Int((maxSeconds * Double(clock.rate)).rounded()))
         var refreshes = 0
@@ -85,9 +87,28 @@ final class MapLoadState {
             if Task.isCancelled { return false }
             refreshes += 1
             guard refreshes >= minRefreshes else { continue }
-            let complete = completeFrames > startComplete + 1 || idles > startIdles
+            let complete = completeFrames >= startComplete + needed || idles > startIdles
             let untouched = frames == startFrames && refreshes >= minRefreshes + 1
             if complete || untouched { return true }
+        }
+        return false
+    }
+
+    /// Para el vídeo: espera a que Mapbox termine un fotograma completo dibujado después de mover la
+    /// cámara (o quede en reposo) y luego un refresco más, para que ya esté presentado en pantalla y la
+    /// captura no salga atrasada. Si no hay nada que dibujar (la cámara no cambió), sale enseguida.
+    func settleFresh(clock: FrameClock, maxSeconds: Double) async -> Bool {
+        let startFrames = frames, startComplete = completeFrames, startIdles = idles
+        let maxRefreshes = max(2, Int((maxSeconds * Double(clock.rate)).rounded()))
+        var refreshes = 0
+        var completeAt: Int?
+        while refreshes < maxRefreshes {
+            await clock.next()
+            if Task.isCancelled { return false }
+            refreshes += 1
+            if completeAt == nil, completeFrames > startComplete || idles > startIdles { completeAt = refreshes }
+            if let completeAt, refreshes > completeAt { return true }
+            if frames == startFrames && refreshes >= 3 { return true }
         }
         return false
     }
@@ -109,6 +130,11 @@ final class MapLoadState {
         let all = cameras + warm
         var failing = 0
         for (index, camera) in all.enumerated() {
+            // Fuera de la app el mapa no se dibuja: se espera a volver (si no, cargaría a medias)
+            while UIApplication.shared.applicationState != .active {
+                if Task.isCancelled { return false }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
             scene.setCamera(camera)
             let warming = index >= cameras.count
             let errorsBefore = errors

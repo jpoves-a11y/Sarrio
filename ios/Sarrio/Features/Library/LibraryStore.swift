@@ -91,11 +91,17 @@ final class LibraryStore {
         isImporting = true
         defer { isImporting = false }
         do {
-            lastImport = try await sync.importFile(at: url)
+            let outcome = try await sync.importFile(at: url)
             await load()
+            // Con cumbres nuevas ya salta la celebración; la hoja solo explica cuando no hay ninguna
+            if !Self.celebrated(outcome) { lastImport = outcome }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    private static func celebrated(_ outcome: ActivitySync.Outcome) -> Bool {
+        outcome.isNew && !outcome.ascents.isEmpty
     }
 
     /// Archivos que ha dejado la Share Extension.
@@ -104,7 +110,7 @@ final class LibraryStore {
         isImporting = true
         defer { isImporting = false }
         let result = await sync.processSharedInbox()
-        if result.outcomes.count == 1 { lastImport = result.outcomes[0] }
+        if result.outcomes.count == 1, !Self.celebrated(result.outcomes[0]) { lastImport = result.outcomes[0] }
         if !result.failures.isEmpty { errorMessage = result.failures.joined(separator: "\n") }
         await load()
     }
@@ -220,9 +226,10 @@ final class LibraryStore {
         guard polarConnected else { return }
         isSyncingPolar = true
         defer { isSyncingPolar = false }
+        var outcomes: [ActivitySync.Outcome] = []
         await withBackgroundTime {
             do {
-                try await self.sync.syncPolar(progress: self.report)
+                outcomes = try await self.sync.syncPolar(progress: self.report)
             } catch let error as APIError where error == .http(status: 409, code: "polar_revoked") || error == .http(status: 409, code: "polar_not_connected") {
                 self.polarConnected = false
                 self.clearProgress(of: .polar)
@@ -238,6 +245,12 @@ final class LibraryStore {
             }
         }
         await load()
+        // Como al importar un archivo: la ficha de la salida nueva. Con cumbres ya salta la celebración;
+        // sin ellas, la ficha de la más reciente
+        if UIApplication.shared.applicationState == .active, !outcomes.contains(where: Self.celebrated),
+           let latest = outcomes.filter({ $0.isNew }).max(by: { $0.activity.startAt < $1.activity.startAt }) {
+            lastImport = latest
+        }
     }
 
     func disconnectPolar() async {

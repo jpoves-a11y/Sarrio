@@ -117,6 +117,9 @@ struct FeedCard: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.m) {
             header
             content
+            if let achievements = item.achievements, !achievements.isEmpty {
+                AchievementShelf(items: achievements)
+            }
             actions
         }
         .padding(.vertical, Theme.Spacing.m)
@@ -320,5 +323,131 @@ struct RouteCamera {
         self.center = CLLocationCoordinate2D(latitude: midLat, longitude: (minLon + maxLon) / 2)
         self.distance = min(30_000, max(1_500, max(spanNS, spanEW) * 1.9))
         self.segments = segments
+    }
+}
+
+
+// MARK: - Estante de logros
+
+/// Emblemas y retos conseguidos con la salida, en un estante que se desliza en horizontal; cada
+/// medalla abre su ficha.
+struct AchievementShelf: View {
+    var items: [FeedItem]
+    @State private var selected: FeedItem?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            Text(items.count == 1 ? "CONSEGUIDO EN ESTA SALIDA" : "\(items.count) LOGROS EN ESTA SALIDA")
+                .font(.sarrio(11, .semibold))
+                .tracking(1.2)
+                .foregroundStyle(Theme.Colors.textSecondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: Theme.Spacing.m) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        Button { selected = item } label: { tile(item) }
+                            .buttonStyle(.pressableCard)
+                            .staggeredAppear(index)
+                    }
+                }
+                .padding(.vertical, Theme.Spacing.s)
+                .padding(.horizontal, 2)
+            }
+            .scrollClipDisabled()
+        }
+        .sheet(item: $selected) { item in
+            FeedAchievementSheet(item: item)
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    private func tile(_ item: FeedItem) -> some View {
+        let info = Self.info(item)
+        return VStack(spacing: 6) {
+            BadgeMedal(icon: info.icon, earned: true, size: 64, shine: info.legend)
+                .elevation(.medium)
+                .background { if info.legend { LegendAura(size: 64, onDark: false) } }
+                .frame(width: 72, height: 72)
+            // La balda sobre la que se apoya la medalla: un filo con sombra
+            Rectangle()
+                .fill(Theme.Colors.separator)
+                .frame(width: 84, height: 2)
+                .shadow(color: .black.opacity(0.18), radius: 3, y: 2)
+            Text(info.title)
+                .font(.sarrio(12, .semibold))
+                .foregroundStyle(Theme.Colors.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 92)
+            Text(info.kind)
+                .font(.sarrio(10, .medium))
+                .foregroundStyle(info.legend ? LegendColors.gold : Theme.Colors.textSecondary)
+        }
+        .frame(width: 96)
+        .contentShape(Rectangle())
+    }
+
+    static func info(_ item: FeedItem) -> (icon: String, title: String, kind: String, legend: Bool, subtitle: String?) {
+        if let badge = item.badge {
+            return (badge.icon, badge.name, badge.tier == .legend ? "Leyenda" : "Emblema", badge.tier == .legend, badge.description)
+        }
+        if let challenge = item.challenge {
+            return (challenge.medalIcon, challenge.title, "Reto", challenge.badgeId != nil, nil)
+        }
+        return ("challenge-generic-summits", "", "", false, nil)
+    }
+}
+
+/// La ficha de un logro del estante: la medalla grande, qué es y, si es un reto, su detalle.
+private struct FeedAchievementSheet: View {
+    var item: FeedItem
+    @Environment(\.apiClient) private var api
+    @State private var challenge: Challenge?
+
+    var body: some View {
+        let info = AchievementShelf.info(item)
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: Theme.Spacing.m) {
+                    BadgeMedal(icon: info.icon, earned: true, size: 180, shine: info.legend)
+                        .elevation(.high)
+                        .motionSheen(enabled: info.legend)
+                        .interactiveTilt(maxAngle: 14)
+                        .background { if info.legend { LegendAura(size: 180, onDark: false) } }
+                        .frame(width: 190, height: 190)
+                        .padding(.top, Theme.Spacing.l)
+                    Text((item.badge != nil ? "\(item.actor.displayName) ha conseguido" : "\(item.actor.displayName) ha completado").uppercased())
+                        .font(.sarrio(11, .semibold))
+                        .tracking(1.2)
+                        .foregroundStyle(info.legend ? LegendColors.gold : Theme.Colors.textSecondary)
+                        .multilineTextAlignment(.center)
+                    Text(info.title)
+                        .font(.sarrio(26, .bold))
+                        .foregroundStyle(Theme.Colors.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let subtitle = info.subtitle {
+                        Text(subtitle)
+                            .font(.sarrio(15))
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let challenge {
+                        NavigationLink { ChallengeDetailView(challenge: challenge) } label: {
+                            Text("Ver el reto")
+                        }
+                        .buttonStyle(.primary)
+                        .padding(.top, Theme.Spacing.s)
+                    }
+                }
+                .padding(Theme.Spacing.m)
+                .frame(maxWidth: .infinity)
+            }
+            .background(Theme.Colors.page)
+        }
+        .task {
+            guard let id = item.challenge?.id else { return }
+            challenge = try? await api.challenge(id: id).challenge
+        }
     }
 }

@@ -127,6 +127,8 @@ struct FeedItem: Codable, Hashable, Sendable, Identifiable {
     var ascents: [Ascent]?
     var badge: FeedBadge?
     var challenge: FeedChallenge?
+    /// Emblemas y retos conseguidos con esta salida (el estante bajo la actividad).
+    var achievements: [FeedItem]?
 }
 
 struct FeedPage: Decodable, Sendable {

@@ -1,0 +1,67 @@
+# Vídeos de muestra de las variantes del mapa 3D (ahora, relieve fiel, árboles 3D, nieve y lluvia),
+# grabados con Mapbox GL JS (el mismo motor de estilos que la app) fotograma a fotograma.
+# Se lanza a mano; los mp4 quedan en la rama «demo-videos» (se sobrescribe en cada ejecución).
+name: Demos del mapa
+
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Segundos por clip
+        default: "10"
+      fps:
+        description: Fotogramas por segundo
+        default: "24"
+
+permissions:
+  contents: write
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [current, realistic, trees, weather]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instalar Playwright y ffmpeg
+        working-directory: tools/map-demos
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg >/dev/null
+      - name: Grabar
+        working-directory: tools/map-demos
+        env:
+          MAPBOX_TOKEN: ${{ secrets.MAPBOX_TOKEN }}
+        run: node record.mjs ${{ matrix.variant }} ${{ inputs.seconds }} ${{ inputs.fps }} out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-${{ matrix.variant }}
+          path: tools/map-demos/out/${{ matrix.variant }}.mp4
+
+  publish:
+    needs: record
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: videos
+          pattern: demo-*
+          merge-multiple: true
+      - name: Subir a la rama demo-videos
+        run: |
+          ls -la videos
+          cd videos
+          git init -q -b demo-videos
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Vídeos de muestra del mapa (${GITHUB_SHA::7})"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" demo-videos

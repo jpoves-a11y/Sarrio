@@ -316,7 +316,7 @@ struct AllRoutesMap: UIViewRepresentable {
             for (k, v) in ["showPointOfInterestLabels": false, "showTransitLabels": false, "showRoadLabels": false] as [String: Any] {
                 try? map.setStyleImportConfigProperty(for: "basemap", config: k, value: v)
             }
-            ReplayScene.addTerrain(to: map, exaggeration: 1.3)
+            ReplayScene.addTerrain(to: map)
             var source = GeoJSONSource(id: "all-routes")
             source.data = .featureCollection(FeatureCollection(features: []))
             try? map.addSource(source)
