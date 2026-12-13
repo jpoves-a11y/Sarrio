@@ -11,6 +11,8 @@ struct GlobeView: View {
     @State private var query = ""
     @State private var results: [Peak] = []
     @State private var searching = false
+    /// «Picos a la vista»: la cámara con los nombres de los picos que tienes delante.
+    @State private var showsPeakFinder = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -28,6 +30,15 @@ struct GlobeView: View {
                     HStack {
                         summaryPill
                         Spacer()
+                        Button { showsPeakFinder = true } label: {
+                            Image(systemName: "camera.viewfinder")
+                                .font(.system(size: 20, weight: .light))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+                                .frame(width: 40, height: 40)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Picos a la vista")
                         if selected != nil || !library.peakGroups.isEmpty {
                             Button {
                                 withAnimation(Theme.Motion.spring) { selected = nil }
@@ -69,6 +80,7 @@ struct GlobeView: View {
             .animation(Theme.Motion.spring, value: searchFocused)
         }
         .toolbar(.hidden, for: .navigationBar)
+        .fullScreenCover(isPresented: $showsPeakFinder) { PeakFinderView() }
         .task { if library.library == nil { await library.load() } }
         .task(id: query) { await search() }
     }

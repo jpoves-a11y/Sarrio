@@ -35,6 +35,8 @@ struct Terrain3DView: UIViewRepresentable {
     var slopes: [[SlopeStop]] = []
     /// Picos de alrededor, con su nombre.
     var surroundings: [Peak] = []
+    /// Rumbo desde el que se mira al empezar (en «Picos a la vista», desde donde estás); nil: 20°.
+    var heading: Double?
     /// Progreso de carga, 0…1 (1: mapa completo y a la vista).
     var onLoad: ((Double) -> Void)?
 
@@ -88,6 +90,7 @@ struct Terrain3DView: UIViewRepresentable {
             mapView.mapboxMap.loadStyle(MapLook.current.styleURI) { [weak self] _ in
                 MainActor.assumeIsolated { self?.styleLoaded() }
             }
+            baseHeading = view.heading ?? 20
             setCamera(heading: baseHeading)
             if view.interactive {
                 for recognizer in [UIPanGestureRecognizer(), UIPinchGestureRecognizer(), UIRotationGestureRecognizer()] {
