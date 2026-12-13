@@ -166,30 +166,79 @@ enum SummitFlag {
 
     // MARK: Imágenes fijas (capas de símbolos del globo)
 
+    /// `single`: una cumbre. `group`: el ramillete de un grupo de cumbres cercanas (tres banderas en
+    /// abanico clavadas en un mismo hito).
     enum Style { case single, group }
 
-    /// Imagen con el pie del mástil centrado abajo (para `iconAnchor .bottom`).
+    /// El abanico del ramillete: giro (grados, negativo hacia la izquierda), tamaño, desfase del
+    /// ondeo y luz de cada bandera, de atrás adelante (las de detrás, algo más oscuras).
+    private static let bouquet: [(angle: Double, size: CGFloat, phase: Double, light: CGFloat)] = [
+        (-13, 0.86, 1.7, 0.78), (11, 0.92, 3.1, 0.86), (0, 1, 0, 1),
+    ]
+
+    /// Imagen con el pie del mástil centrado abajo (para `iconAnchor .bottom`). El pie queda 2·`s`
+    /// por encima del borde inferior.
     static func image(_ style: Style, scale s: CGFloat = 1, color: UIColor, t: Double = 0.35, phase: Double = 0) -> UIImage {
         let (h, w, _) = size(s)
         let half = max(w + 14 * s, h * 0.9 + w) // lo que ocupa a la derecha (paño y sombra)
         let size = CGSize(width: half * 2, height: h + 6 * s)
         return UIGraphicsImageRenderer(size: size).image { r in
             let ctx = r.cgContext
-            let draw: (CGFloat, CGFloat, Double) -> Void = { dx, k, extra in
-                ctx.saveGState()
-                ctx.translateBy(x: half + dx, y: size.height - 2 * s)
-                SummitFlag.drawGround(in: ctx, scale: s * k, t: t, phase: phase + extra, plant: 1)
-                SummitFlag.drawFlag(in: ctx, scale: s * k, t: t, phase: phase + extra, color: color)
-                ctx.restoreGState()
-            }
+            ctx.translateBy(x: half, y: size.height - 2 * s)
+            // Un solo hito y una sola sombra al pie
+            SummitFlag.drawGround(in: ctx, scale: s, t: t, phase: phase, plant: 1)
             switch style {
             case .single:
-                draw(0, 1, 0)
+                SummitFlag.drawFlag(in: ctx, scale: s, t: t, phase: phase, color: color)
             case .group:
-                draw(-9 * s, 0.8, 1.7)
-                draw(9 * s, 0.86, 3.1)
-                draw(0, 1, 0)
+                // Los tres mástiles salen del mismo punto, abiertos en abanico
+                for flag in bouquet {
+                    ctx.saveGState()
+                    ctx.rotate(by: CGFloat(flag.angle * .pi / 180))
+                    SummitFlag.drawFlag(in: ctx, scale: s * flag.size, t: t, phase: phase + flag.phase, color: shaded(color, flag.light))
+                    ctx.restoreGState()
+                }
             }
+        }
+    }
+
+    private static func shaded(_ color: UIColor, _ k: CGFloat) -> UIColor {
+        guard k < 1 else { return color }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return UIColor(red: r * k, green: g * k, blue: b * k, alpha: a)
+    }
+
+    // MARK: Contador de un grupo
+
+    /// Aire alrededor de la placa del contador (para su sombra), en puntos de la imagen.
+    static let badgeMargin: CGFloat = 4
+
+    /// La placa con el número de cumbres de un grupo del globo: la cifra en blanco (Geist) sobre el
+    /// color, esquinas pequeñas, un filo blanco y una sombra suave. Más de 999: «999+».
+    static func countBadge(_ count: Int, color: UIColor) -> UIImage {
+        let text = count > 999 ? "999+" : "\(count)"
+        let font = UIFont.sarrio(13, .bold).monospacedDigits
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
+        let textSize = (text as NSString).size(withAttributes: attributes)
+        let height = ceil(font.lineHeight) + 5
+        let width = max(height, ceil(textSize.width) + 12)
+        let m = badgeMargin
+        let size = CGSize(width: width + 2 * m, height: height + 2 * m)
+        return UIGraphicsImageRenderer(size: size).image { r in
+            let ctx = r.cgContext
+            let plate = CGRect(x: m, y: m, width: width, height: height)
+            let path = UIBezierPath(roundedRect: plate.insetBy(dx: 0.75, dy: 0.75), cornerRadius: Theme.Radius.chip)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 3, color: UIColor.black.withAlphaComponent(0.35).cgColor)
+            color.setFill()
+            path.fill()
+            ctx.restoreGState()
+            UIColor.white.setStroke()
+            path.lineWidth = 1.5
+            path.stroke()
+            (text as NSString).draw(at: CGPoint(x: plate.midX - textSize.width / 2, y: plate.midY - textSize.height / 2),
+                                    withAttributes: attributes)
         }
     }
 }

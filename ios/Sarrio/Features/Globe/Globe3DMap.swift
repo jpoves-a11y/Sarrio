@@ -4,11 +4,13 @@ import SarrioKit
 import SwiftUI
 import UIKit
 
-/// El globo 3D de tus cumbres (Mapbox Standard Satellite con relieve y atmósfera):
+/// El globo 3D de tus cumbres (Mapbox Standard Satellite con relieve, estrellas y atmósfera):
 ///
-/// - Al abrir, la Tierra gira despacio (giro lento del replay de KM2: 0 → 5°/s en 3 s) y luego la
-///   cámara vuela inclinándose hasta tus cumbres.
-/// - Las cumbres se agrupan en burbujas con el número; al tocar una, la cámara se acerca a ella.
+/// - Al abrir, la Tierra gira despacio sobre su eje y luego la cámara va a tus cumbres: si están en
+///   una misma zona, se inclina sobre ellas y orbita; si están repartidas, la Tierra entera, con el
+///   norte arriba, sigue girando sobre su eje de polo a polo, centrada en ellas (`GlobeFraming`).
+/// - Las cumbres cercanas se agrupan en un ramillete de banderas con el número en una placa; al tocar
+///   uno, la cámara se acerca.
 /// - Al tocar una cumbre, vuela hasta la cima en 3D y se queda girando a su alrededor.
 /// Pico elegido en el globo: uno de los tuyos (con sus ascensiones) o uno del buscador.
 struct GlobeSelection: Equatable {
@@ -33,7 +35,8 @@ struct Globe3DMap: UIViewRepresentable {
             cameraOptions: CameraOptions(center: CLLocationCoordinate2D(latitude: 38, longitude: -4), zoom: 1.1, pitch: 0)
         ))
         mapView.ornaments.options.scaleBar.visibility = .hidden
-        mapView.ornaments.options.compass.visibility = .adaptive
+        // Sin brújula: el globo gira con el norte arriba y el botón del globo vuelve a la vista de todas
+        mapView.ornaments.options.compass.visibility = .hidden
         context.coordinator.attach(to: mapView)
         context.coordinator.update(groups: groups, pending: pending, overviewToken: overviewToken)
         return mapView
@@ -73,11 +76,18 @@ struct Globe3DMap: UIViewRepresentable {
 
         private static let source = "globe-peaks"
         private static let clusterLayer = "globe-clusters"
+        private static let countLayer = "globe-cluster-count"
         private static let peakLayer = "globe-peak"
         private static let peakLabelLayer = "globe-peak-label"
         private static let flagImage = "sarrio-flag"
         private static let groupImage = "sarrio-flag-group"
+        private static let groupPendingImage = "sarrio-flag-group-pending"
         private static let pendingImage = "sarrio-flag-pending"
+        /// Placas del contador, que se dibujan al pedirlas el mapa (`sarrio-count-12`, `sarrio-count-p-3`).
+        private static let countPrefix = "sarrio-count-"
+        private static let pendingCountPrefix = "sarrio-count-p-"
+        /// La Tierra entera (cumbres repartidas).
+        private static let globeZoom: CGFloat = 1.6
         /// Gris de las cimas pendientes (el mismo de los emblemas bloqueados).
         static let pendingColor = UIColor(red: 0.62, green: 0.63, blue: 0.66, alpha: 1)
 
@@ -90,6 +100,11 @@ struct Globe3DMap: UIViewRepresentable {
             }
             cancelables.append(mapView.gestures.onMapTap.observe { [weak self] context in
                 MainActor.assumeIsolated { self?.tapped(at: context.point) }
+            })
+            // Las placas del contador de cada grupo, cuando el mapa las necesita
+            cancelables.append(mapView.mapboxMap.onStyleImageMissing.observe { [weak self] event in
+                let id = event.imageId
+                MainActor.assumeIsolated { self?.imageMissing(id) }
             })
             // Cualquier gesto del usuario para el giro: el mapa es suyo
             for recognizer in [UIPanGestureRecognizer(), UIPinchGestureRecognizer(), UIRotationGestureRecognizer()] {
@@ -104,9 +119,18 @@ struct Globe3DMap: UIViewRepresentable {
 
         private func styleLoaded() {
             guard let map = mapView?.mapboxMap else { return }
-            for (key, value) in ["showPointOfInterestLabels": false, "showTransitLabels": false, "showRoadLabels": false] as [String: Any] {
+            // La Tierra limpia: solo el satélite, el relieve y tus banderas (sin nombres, fronteras ni carreteras)
+            for (key, value) in ["showPointOfInterestLabels": false, "showTransitLabels": false, "showRoadLabels": false,
+                                 "showPlaceLabels": false, "showAdminBoundaries": false, "showRoadsAndTransit": false] as [String: Any] {
                 try? map.setStyleImportConfigProperty(for: "basemap", config: key, value: value)
             }
+            // El espacio: azul noche con estrellas (se apagan al acercarse) y un borde azul en la Tierra;
+            // de cerca, la bruma de los mapas de montaña
+            try? map.setAtmosphereProperty("space-color", value: "rgb(5, 8, 20)")
+            try? map.setAtmosphereProperty("star-intensity", value: ["interpolate", ["linear"], ["zoom"], 0, 0.6, 3, 0.35, 5, 0])
+            try? map.setAtmosphereProperty("high-color", value: "rgb(46, 104, 214)")
+            try? map.setAtmosphereProperty("horizon-blend", value: ["interpolate", ["linear"], ["zoom"], 0, 0.04, 5, 0.06, 9, 0.1])
+            try? map.setAtmosphereProperty("range", value: [1.5, 14])
             ReplayScene.addTerrain(to: map, exaggeration: 1.4)
             addLayers(to: map)
             styleReady = true
@@ -143,37 +167,48 @@ struct Globe3DMap: UIViewRepresentable {
             source.cluster = true
             source.clusterRadius = 46
             source.clusterMaxZoom = 11
+            // Cuántas de cada grupo están subidas (las pendientes de un reto no): los grupos solo
+            // de pendientes van en gris
+            source.clusterProperties = ["done": Exp(.sum) { Exp(.get) { "done" } }]
             try? map.addSource(source)
 
-            let accent = UIColor(named: "AccentColor") ?? .systemOrange
             // Banderillas (el mismo dibujo que en el resto de mapas). Ondean animando las imágenes, no las
-            // vistas: tres desfases para las sueltas (cada cumbre usa uno) y uno para los grupos
+            // vistas: tres desfases para las sueltas (cada cumbre usa uno) y uno para los ramilletes
             renderFlagImages(at: 0)
             startWaving()
             // Pequeñas de lejos, tamaño real de cerca
             let iconSize = Exp(.interpolate) { Exp(.linear); Exp(.zoom); 2; 0.55; 8; 0.8; 12; 1.0 }
+            let onlyPending = Exp(.eq) { Exp(.get) { "done" }; 0 }
 
-            // Grupos: un manojo de banderillas con el número al lado
+            // Grupos: un ramillete de banderas en un hito (algo mayor cuantas más cumbres tiene)
             var clusters = SymbolLayer(id: Self.clusterLayer, source: Self.source)
             clusters.filter = Exp(.has) { "point_count" }
-            clusters.iconImage = .constant(.name(Self.groupImage))
+            clusters.iconImage = .expression(Exp(.switchCase) { onlyPending; Self.groupPendingImage; Self.groupImage })
             clusters.iconAnchor = .constant(.bottom)
-            clusters.iconSize = .expression(iconSize)
+            clusters.iconSize = .expression(Self.zoomed { flag, _ in Exp(.product) { flag; Self.groupFactor } })
             clusters.iconPitchAlignment = .constant(.viewport)
             clusters.iconAllowOverlap = .constant(true)
             clusters.iconOpacityTransition = StyleTransition(duration: 0.3, delay: 0)
             clusters.iconEmissiveStrength = .constant(1)
-            clusters.textField = .expression(Exp(.get) { "point_count_abbreviated" })
-            clusters.textFont = .constant(["DIN Pro Bold", "Arial Unicode MS Bold"])
-            clusters.textSize = .constant(15)
-            clusters.textColor = .constant(StyleColor(.white))
-            clusters.textHaloColor = .constant(StyleColor(UIColor.black.withAlphaComponent(0.6)))
-            clusters.textHaloWidth = .constant(1.2)
-            clusters.textAnchor = .constant(.left)
-            clusters.textOffset = .constant([1.6, -2.4])
-            clusters.textAllowOverlap = .constant(true)
-            clusters.textEmissiveStrength = .constant(1)
             try? map.addLayer(clusters)
+
+            // Su número, en una placa junto a las banderas (arriba a la derecha). Casi del mismo
+            // tamaño a cualquier zoom: se lee también con la Tierra entera
+            var count = SymbolLayer(id: Self.countLayer, source: Self.source)
+            count.filter = Exp(.has) { "point_count" }
+            count.iconImage = .expression(Exp(.concat) {
+                Exp(.switchCase) { onlyPending; Self.pendingCountPrefix; Self.countPrefix }
+                Exp(.toString) { Exp(.get) { "point_count" } }
+            })
+            count.iconAnchor = .constant(.bottomLeft)
+            count.iconSize = .expression(Self.zoomed { _, badge in Exp(.literal) { badge } })
+            count.iconOffset = .expression(Self.badgeOffset())
+            count.iconPitchAlignment = .constant(.viewport)
+            count.iconAllowOverlap = .constant(true)
+            count.iconIgnorePlacement = .constant(true)
+            count.iconOpacityTransition = StyleTransition(duration: 0.3, delay: 0)
+            count.iconEmissiveStrength = .constant(1)
+            try? map.addLayer(count)
 
             // Cumbre suelta: una banderilla de pie sobre el relieve
             var peaks = SymbolLayer(id: Self.peakLayer, source: Self.source)
@@ -205,6 +240,52 @@ struct Globe3DMap: UIViewRepresentable {
             try? map.addLayer(labels)
         }
 
+        // MARK: Ramilletes y su contador
+
+        /// Tamaño de las banderas y de la placa a cada zoom: (zoom, banderas, placa).
+        private static let sizeStops: [(zoom: Double, flag: Double, badge: Double)] = [(2, 0.55, 0.8), (8, 0.8, 0.9), (12, 1.0, 1.0)]
+        /// Los ramilletes crecen con el grupo: ×1 hasta 4 cumbres, ×1,12 hasta 19 y ×1,25 desde 20.
+        private static let groupSteps: [(from: Double, factor: Double)] = [(5, 1.12), (20, 1.25)]
+        private static var groupFactor: Exp {
+            Exp(operator: .step, arguments: [.expression(Exp(.get) { "point_count" }), .number(1)]
+                + groupSteps.flatMap { [Exp.Argument.number($0.from), .number($0.factor)] })
+        }
+        /// Esquina inferior izquierda de la placa respecto al pie del ramillete (puntos de la imagen a
+        /// tamaño 1): junto a la punta del paño, a media altura.
+        private static let badgeCorner = (x: 20.0, y: -33.0)
+
+        /// Una interpolación por zoom con lo que dé `value` para el tamaño de las banderas y de la placa
+        /// en cada parada.
+        private static func zoomed(_ value: (_ flag: Double, _ badge: Double) -> Exp) -> Exp {
+            var arguments: [Exp.Argument] = [.expression(Exp(.linear)), .expression(Exp(.zoom))]
+            for stop in sizeStops { arguments += [.number(stop.zoom), .expression(value(stop.flag, stop.badge))] }
+            return Exp(operator: .interpolate, arguments: arguments)
+        }
+
+        /// Dónde va la placa: su desplazamiento se mide en su propio tamaño (que no es el de las
+        /// banderas) y la imagen lleva un margen para la sombra; depende del zoom y del grupo.
+        private static func badgeOffset() -> Exp {
+            zoomed { flag, badge in
+                func offset(_ factor: Double) -> Exp.Argument {
+                    let k = flag * factor / badge, m = Double(SummitFlag.badgeMargin)
+                    return .expression(Exp(operator: .literal, arguments: [.numberArray([badgeCorner.x * k - m, badgeCorner.y * k + m])]))
+                }
+                return Exp(operator: .step, arguments: [.expression(Exp(.get) { "point_count" }), offset(1)]
+                    + groupSteps.flatMap { [Exp.Argument.number($0.from), offset($0.factor)] })
+            }
+        }
+
+        /// Dibuja la placa de un contador que el mapa necesita (`sarrio-count-12`, o en gris
+        /// `sarrio-count-p-12` si el grupo solo tiene cimas pendientes).
+        private func imageMissing(_ id: String) {
+            guard let map = mapView?.mapboxMap else { return }
+            let pendingOnly = id.hasPrefix(Self.pendingCountPrefix)
+            let prefix = pendingOnly ? Self.pendingCountPrefix : Self.countPrefix
+            guard id.hasPrefix(prefix), let count = Int(id.dropFirst(prefix.count)) else { return }
+            let color = pendingOnly ? Self.pendingColor : (UIColor(named: "AccentColor") ?? .systemOrange)
+            try? map.addImage(SummitFlag.countBadge(count, color: color), id: id)
+        }
+
         // MARK: Ondeado
 
         private var waveLink: CADisplayLink?
@@ -223,6 +304,7 @@ struct Globe3DMap: UIViewRepresentable {
                     try? map.addImage(SummitFlag.image(.single, color: Self.pendingColor, t: t, phase: Double(k) * 2.1),
                                       id: "\(Self.pendingImage)-\(k)")
                 }
+                try? map.addImage(SummitFlag.image(.group, color: Self.pendingColor, t: t), id: Self.groupPendingImage)
             }
         }
 
@@ -261,6 +343,7 @@ struct Globe3DMap: UIViewRepresentable {
                     "peakId": .number(Double(peak.id)),
                     "flagImage": .string("\(Self.pendingImage)-\(Int(peak.id % Int64(Self.phases)))"),
                     "label": .string(peak.displayName + ele),
+                    "done": .number(0),
                 ]
                 return feature
             }
@@ -271,6 +354,7 @@ struct Globe3DMap: UIViewRepresentable {
                     "peakId": .number(Double(group.peak.id)),
                     "flagImage": .string("\(Self.flagImage)-\(Int(group.peak.id % Int64(Self.phases)))"),
                     "label": .string(group.peak.displayName + ele),
+                    "done": .number(1),
                 ]
                 return feature
             }
@@ -279,11 +363,25 @@ struct Globe3DMap: UIViewRepresentable {
 
         // MARK: Cámara
 
-        /// Todas las cumbres en vista, inclinada para leer el relieve.
+        /// Todas las cumbres en vista. En una misma zona, inclinada para leer el relieve y orbitando
+        /// despacio; repartidas, la Tierra entera con el norte arriba, girando sobre su eje.
         private func flyToOverview(duration: TimeInterval) {
             guard let mapView else { return }
             stopSpin()
             let coordinates = groups.map(\.peak.coordinate) + pending.map(\.coordinate)
+            let points = coordinates.map { GeoPoint(lat: $0.latitude, lon: $0.longitude) }
+            if !GlobeFraming.isSingleZone(points), let middle = GlobeFraming.centroid(points) {
+                // Repartidas: la Tierra entera centrada en ellas, y a girar sobre su eje de polo a polo
+                let center = CLLocationCoordinate2D(latitude: min(50, max(-50, middle.lat)), longitude: middle.lon)
+                let target = CameraOptions(center: center, zoom: Self.globeZoom, bearing: 0, pitch: 0)
+                mapView.camera.fly(to: target, duration: duration) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, self.selected.wrappedValue == nil else { return }
+                        self.startSpin(center: center, zoom: Self.globeZoom, pitch: 0, bearing: 0, rotatesGlobe: true)
+                    }
+                }
+                return
+            }
             let target: CameraOptions
             if coordinates.count >= 2 {
                 let padding = UIEdgeInsets(top: 120, left: 60, bottom: 220, right: 60)
@@ -367,24 +465,21 @@ struct Globe3DMap: UIViewRepresentable {
             waveLink = nil
         }
 
-        /// Giro lento de KM2: desde parado hasta `rate`°/s en 3 s.
-        private func turned(_ link: CADisplayLink, rate: Double) -> Double {
-            let t = link.targetTimestamp - spinStart
-            return t < 3 ? rate * t * t / 6 : rate * (t - 1.5)
-        }
-
+        /// La Tierra girando sobre su eje de polo a polo, con el norte arriba: la longitud del centro
+        /// baja poco a poco (una vuelta cada 2 minutos) y la latitud se queda.
         @objc private func spinGlobe(_ link: CADisplayLink) {
             guard let mapView, let center = spinCenter else { return }
-            var lon = center.longitude - turned(link, rate: 6)
-            lon = (lon + 540).truncatingRemainder(dividingBy: 360) - 180
+            let lon = GlobeFraming.spinLongitude(start: center.longitude, elapsed: link.targetTimestamp - spinStart)
             mapView.mapboxMap.setCamera(to: CameraOptions(center: CLLocationCoordinate2D(latitude: center.latitude, longitude: lon),
-                                                          zoom: spinZoom, pitch: spinPitch))
+                                                          zoom: spinZoom, bearing: 0, pitch: spinPitch))
         }
 
+        /// La cámara orbitando despacio alrededor del centro (una zona o una cima).
         @objc private func spinAround(_ link: CADisplayLink) {
             guard let mapView, let center = spinCenter else { return }
+            let turned = GlobeFraming.turned(elapsed: link.targetTimestamp - spinStart, rate: 4)
             mapView.mapboxMap.setCamera(to: CameraOptions(center: center, padding: spinPadding, zoom: spinZoom,
-                                                          bearing: spinBaseBearing + turned(link, rate: 4), pitch: spinPitch))
+                                                          bearing: spinBaseBearing + turned, pitch: spinPitch))
         }
 
         @objc private func userGesture(_ recognizer: UIGestureRecognizer) {
@@ -399,7 +494,7 @@ struct Globe3DMap: UIViewRepresentable {
 
         private func tapped(at point: CGPoint) {
             guard let mapView else { return }
-            let options = RenderedQueryOptions(layerIds: [Self.clusterLayer, Self.peakLayer, Self.peakLabelLayer], filter: nil)
+            let options = RenderedQueryOptions(layerIds: [Self.countLayer, Self.clusterLayer, Self.peakLayer, Self.peakLabelLayer], filter: nil)
             mapView.mapboxMap.queryRenderedFeatures(with: point, options: options) { [weak self] result in
                 MainActor.assumeIsolated {
                     guard let self, let mapView = self.mapView else { return }

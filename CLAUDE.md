@@ -18,6 +18,10 @@ El plan completo por fases está en el README.
   - siempre llevan los picos del entorno (`SarrioKit.SurroundingPeaks`) y la ruta coloreada por pendiente (`SarrioKit.SlopeGradient`, mismos colores que el perfil);
   - la celebración de cumbre va limpia (banderas sin rótulo, sin picos del entorno);
   - el globo y el feed siguen en satélite.
+- **Globo** (`Features/Globe/Globe3DMap.swift`):
+  - con las cumbres en una misma zona (`SarrioKit.GlobeFraming.isSingleZone`, 150 km), la cámara se inclina y orbita sobre el relieve;
+  - repartidas, la Tierra entera con el norte arriba gira sin parar sobre su eje de polo a polo (`GlobeFraming.spinLongitude`, una vuelta cada 2 min);
+  - los grupos son un ramillete de banderas en un hito (`SummitFlag.image(.group)`) con el número en una placa que se dibuja al pedirla el mapa (`SummitFlag.countBadge`, `onStyleImageMissing`).
 - **Replay 3D:** el motor (`SarrioKit/Replay`: plan, cámara, tiempos, sol) sigue los tiempos y la cámara del replay de KM2 (repo `runna-io`), sin la bandera. Se reproduce en Mapbox (`Features/Replay`) con un CADisplayLink, precargando antes todas las vistas; el tiempo atmosférico sale de WeatherKit y se pinta sobre el cristal (`WetGlassView`).
 - **La detección de cumbres se hace en el iPhone** (`SarrioKit.PeakDetector`). Los picos viajan dentro de la app (`peaks.tsv`, `SarrioKit.PeakBundle`), generados en cada build de TestFlight desde Turso (`backend/scripts/export-peaks-bundle.mjs`). Solo se piden al servidor (`GET /v1/peaks/pack/:cell`) las celdas que la copia no cubre, o todas si `GET /v1/peaks/version` es más nuevo que la copia. Si importas regiones nuevas, añádelas a `BUNDLED_REGIONS` en ese script.
 - **Emblemas y retos:**
