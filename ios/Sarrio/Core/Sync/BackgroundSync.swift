@@ -1,9 +1,10 @@
 import BackgroundTasks
 import Foundation
 
-/// Sincronización en segundo plano con BGTaskScheduler. Si iOS corta una sincronización de Polar
-/// (al bloquear el iPhone, por ejemplo), se programa esta tarea y la app sigue después, en segundo
-/// plano, con los entrenos que falten. La de Apple Health solo puede leer con el iPhone desbloqueado.
+/// Sincronización en segundo plano con BGTaskScheduler. Se programa al pasar la app a segundo plano
+/// (y tras cada ejecución) para traer los entrenos nuevos de Polar sin abrir la app, y también si iOS
+/// corta una sincronización (al bloquear el iPhone, por ejemplo), para seguir con los que falten.
+/// La de Apple Health solo puede leer con el iPhone desbloqueado.
 enum BackgroundSync {
     /// Tarea corta (unos 30 s), que iOS lanza con frecuencia.
     static var refreshIdentifier: String { (Bundle.main.bundleIdentifier ?? "com.sarrio") + ".refresh" }

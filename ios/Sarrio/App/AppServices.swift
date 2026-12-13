@@ -62,13 +62,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         // Debe registrarse en cada arranque para que la entrega en segundo plano funcione.
         AppServices.shared.startHealthObserver()
-        // Sincronizaciones que iOS cortó (iPhone bloqueado): siguen en segundo plano
+        // En segundo plano: sincronizaciones que iOS cortó (iPhone bloqueado) y entrenos nuevos de
+        // Polar, que no avisa (se le pregunta). Cada vez se deja programada la siguiente
         BackgroundSync.register {
             let services = AppServices.shared
             guard KeychainStore.sessionToken != nil else { return }
             await services.library.refreshProviders()
             await services.library.syncPolar()
             await services.library.syncHealth()
+            BackgroundSync.schedule()
         }
         return true
     }

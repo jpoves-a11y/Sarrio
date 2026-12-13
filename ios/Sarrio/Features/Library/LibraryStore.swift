@@ -223,7 +223,9 @@ final class LibraryStore {
     }
 
     func syncPolar() async {
-        guard polarConnected else { return }
+        // Al arrancar aún no se sabe si Polar está conectado (llega con `load()`): se pregunta antes
+        if !polarConnected { await refreshProviders() }
+        guard polarConnected, !isSyncingPolar else { return }
         isSyncingPolar = true
         defer { isSyncingPolar = false }
         var outcomes: [ActivitySync.Outcome] = []
