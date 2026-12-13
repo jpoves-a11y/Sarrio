@@ -43,7 +43,7 @@ struct Terrain3DView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> MapView {
-        let mapView = ReplayScene.makeMapView(frame: .zero)
+        let mapView = ReplayScene.makeMapView(frame: .zero, antialiased: true)
         ReplayScene.setInteractive(interactive, on: mapView)
         context.coordinator.attach(to: mapView, view: self)
         return mapView
@@ -83,7 +83,8 @@ struct Terrain3DView: UIViewRepresentable {
             self.mapView = mapView
             self.view = view
             loadState.attach(to: mapView)
-            mapView.mapboxMap.setTileCacheBudget(size: .tiles(160))
+            // Que las teselas de cerca (las de más detalle) no se pierdan al girar
+            mapView.mapboxMap.setTileCacheBudget(size: .tiles(512))
             cover.frame = mapView.bounds
             cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             mapView.addSubview(cover)
@@ -124,7 +125,7 @@ struct Terrain3DView: UIViewRepresentable {
         private func styleLoaded() {
             guard let map = mapView?.mapboxMap else { return }
             // El mapa elegido en Ajustes, con su relieve, sombreado y (si se quiere) curvas y senderos
-            MapDecor.prepare(map)
+            MapDecor.prepare(map, detail: true)
             drawnKey = ""
             surroundingsKey = ""
             drawOverlays()

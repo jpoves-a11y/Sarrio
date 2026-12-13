@@ -30,9 +30,10 @@ struct GlobeView: View {
                     HStack {
                         summaryPill
                         Spacer()
+                        // «Picos a la vista»: una lupa con montes dentro
                         Button { showsPeakFinder = true } label: {
-                            Image(systemName: "camera.viewfinder")
-                                .font(.system(size: 20, weight: .light))
+                            PeakLensIcon(lineWidth: 1.4)
+                                .frame(width: 23, height: 23)
                                 .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
                                 .frame(width: 40, height: 40)

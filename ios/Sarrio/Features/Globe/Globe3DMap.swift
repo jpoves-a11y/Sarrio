@@ -31,9 +31,13 @@ struct Globe3DMap: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(selected: $selected) }
 
     func makeUIView(context: Context) -> MapView {
+        // Bordes suavizados y sin estilo inicial (carga el suyo enseguida)
         let mapView = MapView(frame: .zero, mapInitOptions: MapInitOptions(
-            cameraOptions: CameraOptions(center: CLLocationCoordinate2D(latitude: 38, longitude: -4), zoom: 1.1, pitch: 0)
+            cameraOptions: CameraOptions(center: CLLocationCoordinate2D(latitude: 38, longitude: -4), zoom: 1.1, pitch: 0),
+            styleURI: nil, antialiasingSampleCount: 4
         ))
+        // Que las teselas de cerca (las de más detalle) no se pierdan al girar alrededor de una cima
+        mapView.mapboxMap.setTileCacheBudget(size: .tiles(512))
         mapView.ornaments.options.scaleBar.visibility = .hidden
         // Sin brújula: el globo gira con el norte arriba y el botón del globo vuelve a la vista de todas
         mapView.ornaments.options.compass.visibility = .hidden
@@ -132,6 +136,8 @@ struct Globe3DMap: UIViewRepresentable {
             try? map.setAtmosphereProperty("horizon-blend", value: ["interpolate", ["linear"], ["zoom"], 0, 0.04, 5, 0.06, 9, 0.1])
             try? map.setAtmosphereProperty("range", value: [1.5, 14])
             ReplayScene.addTerrain(to: map, exaggeration: 1.4)
+            // De cerca, el satélite al máximo detalle
+            MapDecor.addDetailImagery(map)
             addLayers(to: map)
             styleReady = true
             drawnKey = ""

@@ -96,6 +96,19 @@ final class LabelLayoutTests: XCTestCase {
         XCTAssertEqual(second.anchorX, 200)
     }
 
+    func testKeepsTheStepItHadIfItStillFits() {
+        let alone = LabelLayout.Candidate(id: 7, x: 200, y: 500, width: 100, height: 34, priority: 1, preferredStep: 2)
+        let placed = LabelLayout.place([alone], width: 390, height: 800)
+        XCTAssertEqual(placed.first?.step, 2)
+        // 500 − 22 (separación) − 2 escalones de 40 − media etiqueta (17)
+        let expected: Double = 381
+        XCTAssertEqual(placed.first?.y ?? 0, expected, accuracy: 0.001)
+        // Si su escalón no cabe (choca), busca otro
+        let blocker = LabelLayout.Candidate(id: 8, x: 200, y: 420, width: 100, height: 34, priority: 9)
+        let moved = LabelLayout.place([blocker, alone], width: 390, height: 800)
+        XCTAssertNotEqual(moved.first { $0.id == 7 }?.step, 2)
+    }
+
     func testLimitAndScreenEdges() {
         let many = (0..<30).map { LabelLayout.Candidate(id: Int64($0), x: Double($0) * 13, y: 600, width: 60, height: 30, priority: Double($0)) }
         XCTAssertLessThanOrEqual(LabelLayout.place(many, width: 390, height: 800, limit: 5).count, 5)

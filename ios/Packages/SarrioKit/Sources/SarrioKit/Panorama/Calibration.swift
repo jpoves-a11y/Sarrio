@@ -153,14 +153,17 @@ public enum LabelLayout {
         public var width: Double
         public var height: Double
         public var priority: Double
+        /// El escalón en el que estaba (se prueba primero: así no salta de un fotograma a otro).
+        public var preferredStep: Int
 
-        public init(id: Int64, x: Double, y: Double, width: Double, height: Double, priority: Double) {
+        public init(id: Int64, x: Double, y: Double, width: Double, height: Double, priority: Double, preferredStep: Int = 0) {
             self.id = id
             self.x = x
             self.y = y
             self.width = width
             self.height = height
             self.priority = priority
+            self.preferredStep = preferredStep
         }
     }
 
@@ -172,6 +175,8 @@ public enum LabelLayout {
         /// La cima a la que apunta.
         public var anchorX: Double
         public var anchorY: Double
+        /// Cuántos escalones ha subido para no pisar a otra.
+        public var step: Int
     }
 
     public static func place(_ candidates: [Candidate], width: Double, height: Double, gap: Double = 6, lift: Double = 22,
@@ -181,15 +186,16 @@ public enum LabelLayout {
             guard placed.count < limit else { break }
             guard c.x >= 0, c.x <= width, c.y >= top, c.y <= height else { continue }
             let x = min(width - c.width / 2 - 4, max(c.width / 2 + 4, c.x))
-            for step in 0...maxSteps {
+            let preferred = min(maxSteps, max(0, c.preferredStep))
+            for step in [preferred] + (0...maxSteps).filter({ $0 != preferred }) {
                 let bottom = c.y - lift - Double(step) * (c.height + gap)
                 let rect = (minX: x - c.width / 2, minY: bottom - c.height, maxX: x + c.width / 2, maxY: bottom)
-                guard rect.minY >= top else { break }
+                guard rect.minY >= top else { continue }
                 let clash = placed.contains {
                     rect.minX < $0.maxX + gap && rect.maxX > $0.minX - gap && rect.minY < $0.maxY + gap && rect.maxY > $0.minY - gap
                 }
                 if !clash {
-                    placed.append((Placement(id: c.id, x: x, y: bottom - c.height / 2, anchorX: c.x, anchorY: c.y),
+                    placed.append((Placement(id: c.id, x: x, y: bottom - c.height / 2, anchorX: c.x, anchorY: c.y, step: step),
                                    rect.minX, rect.minY, rect.maxX, rect.maxY))
                     break
                 }

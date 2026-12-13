@@ -5,35 +5,47 @@ import SwiftUI
 
 /// «Picos a la vista»: apuntas con la cámara a las montañas y Sarrio dibuja sus crestas y pone el
 /// nombre a los picos que tienes delante (con tu bandera si ya los has subido). Al tocar uno, su
-/// vuelo en 3D y sus cifras. La calibración, automática (con la línea de las montañas) o a mano.
+/// vuelo en 3D y sus cifras. Zoom con los dedos o con el botón. La calibración, automática (con la
+/// línea de las montañas) o a mano (arrastrando).
 struct PeakFinderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.peakPackStore) private var peakPackStore
     @Environment(LibraryStore.self) private var library
     @State private var model: PeakFinderModel?
     @State private var dragStart: (heading: Double, pitch: Double)?
+    @State private var zoomStart: Double?
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let model {
+                // Zoom: la imagen se amplía desde el centro (y lo pintado encima, con ella)
                 ARCameraView(session: model.session)
+                    .scaleEffect(model.zoom)
+                    .clipped()
                     .ignoresSafeArea()
                 GeometryReader { geo in
-                    PeakFinderOverlay(model: model, climbed: Set(library.peakGroups.map(\.id)))
+                    PeakFinderOverlay(model: model)
                         .onAppear { model.viewport = geo.size }
                         .onChange(of: geo.size) { _, size in model.viewport = size }
                         .contentShape(Rectangle())
-                        // Arrastrar: ajuste a mano (las crestas siguen al dedo)
+                        // Arrastrar: ajuste a mano. Pellizcar: zoom
                         .gesture(DragGesture(minimumDistance: 8)
                             .onChanged { value in
                                 if dragStart == nil { dragStart = (model.heading, model.pitch) }
                                 if let dragStart { model.adjust(from: dragStart, translation: value.translation) }
                             }
                             .onEnded { _ in dragStart = nil })
+                        .simultaneousGesture(MagnifyGesture()
+                            .onChanged { value in
+                                if zoomStart == nil { zoomStart = model.zoom }
+                                model.setZoom((zoomStart ?? 1) * value.magnification)
+                            }
+                            .onEnded { _ in zoomStart = nil })
                 }
                 .ignoresSafeArea()
                 .opacity(model.phase == .ready ? 1 : 0)
+                .animation(.easeOut(duration: 0.4), value: model.phase == .ready)
 
                 chrome(model)
                 cover(model)
@@ -42,6 +54,7 @@ struct PeakFinderView: View {
         .statusBarHidden()
         .task {
             let model = PeakFinderModel(peakStore: peakPackStore)
+            model.climbed = Set(library.peakGroups.map(\.id))
             self.model = model
             await model.start()
         }
@@ -55,24 +68,18 @@ struct PeakFinderView: View {
 
     private func chrome(_ model: PeakFinderModel) -> some View {
         VStack(spacing: Theme.Spacing.s) {
-            ZStack {
+            ZStack(alignment: .top) {
                 if model.phase == .ready {
-                    VStack(spacing: 0) {
-                        Text("\(Sight.cardinal(model.facing)) \(Int(model.facing.rounded()) % 360)°")
-                            .font(.sarrio(20, .bold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .contentTransition(.numericText())
-                        Text("PICOS A LA VISTA")
-                            .font(.sarrio(10, .semibold))
-                            .tracking(1.4)
-                            .foregroundStyle(.white.opacity(0.75))
-                    }
-                    .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
+                    CompassTape(heading: model.frame.facing)
+                        .frame(width: 236, height: 46)
+                        .transition(.opacity)
                 }
                 HStack {
                     Button { dismiss() } label: {
-                        Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
                             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
                             .environment(\.colorScheme, .dark)
                     }
@@ -82,72 +89,104 @@ struct PeakFinderView: View {
             }
             if let panorama = model.panorama, model.phase == .ready {
                 if !panorama.hasTerrain {
-                    notice("Sin el relieve de esta zona (sin conexión): algunos picos pueden estar tapados.")
+                    notice("Sin el relieve de esta zona: algunos picos pueden estar tapados")
                 } else if panorama.peaks.isEmpty {
-                    notice("No hay picos con nombre a la vista desde aquí.")
+                    notice("No hay picos con nombre a la vista desde aquí")
                 }
             }
             Spacer()
-            if model.phase == .ready { calibrationBar(model) }
+            if model.phase == .ready {
+                controls(model).transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
-        .padding(Theme.Spacing.m)
+        .padding(.horizontal, Theme.Spacing.m)
+        .padding(.top, Theme.Spacing.s)
+        .padding(.bottom, Theme.Spacing.s)
+        .animation(Theme.Motion.spring, value: model.phase == .ready)
     }
 
     private func notice(_ text: String) -> some View {
         Text(text)
-            .font(.sarrio(13, .medium))
-            .foregroundStyle(.white)
+            .font(.sarrio(12, .medium))
+            .foregroundStyle(.white.opacity(0.9))
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
+            .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
     }
 
-    /// Automático (con la línea de las montañas) o manual (arrastrando), para probar los dos.
-    private func calibrationBar(_ model: PeakFinderModel) -> some View {
-        VStack(spacing: Theme.Spacing.s) {
-            Text(status(model))
-                .font(.sarrio(13, .medium))
-                .foregroundStyle(.white)
+    /// Abajo: cómo se encaja (automático o manual), el zoom y volver a empezar el ajuste. Una sola
+    /// barra que flota sobre la imagen.
+    private func controls(_ model: PeakFinderModel) -> some View {
+        VStack(spacing: 10) {
+            Text(status(model).uppercased())
+                .font(.sarrio(10, .semibold))
+                .tracking(1.2)
+                .foregroundStyle(.white.opacity(0.85))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
-            HStack(spacing: Theme.Spacing.s) {
+                .contentTransition(.opacity)
+            HStack(spacing: 0) {
                 ForEach(PeakFinderModel.Calibration.allCases) { mode in
                     Button {
                         withAnimation(Theme.Motion.spring) { model.calibration = mode }
                     } label: {
-                        Text(mode.title)
-                            .font(.sarrio(14, .semibold))
-                            .foregroundStyle(model.calibration == mode ? .white : .white.opacity(0.7))
-                            .padding(.horizontal, 14).padding(.vertical, 9)
-                            .background(model.calibration == mode ? AnyShapeStyle(Theme.Colors.accent) : AnyShapeStyle(Color.black.opacity(0.4)),
-                                        in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
+                        VStack(spacing: 5) {
+                            Text(mode.title)
+                                .font(.sarrio(14, .semibold))
+                                .foregroundStyle(model.calibration == mode ? .white : .white.opacity(0.55))
+                            Rectangle()
+                                .fill(model.calibration == mode ? Theme.Colors.accent : .clear)
+                                .frame(width: 22, height: 2)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
+                Rectangle().fill(.white.opacity(0.2)).frame(width: 0.5, height: 26)
+                // Zoom: 1× → 2× → 4× (con los dedos, cualquiera hasta 5×)
+                Button { withAnimation(Theme.Motion.spring) { model.nextZoom() } } label: {
+                    Text(zoomText(model.zoom))
+                        .font(.sarrio(14, .semibold).monospacedDigit())
+                        .foregroundStyle(model.zoom > 1.05 ? Theme.Colors.accent : .white)
+                        .frame(width: 58, height: 32)
+                        .contentTransition(.numericText(value: model.zoom))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Zoom \(zoomText(model.zoom))")
                 Button { withAnimation(Theme.Motion.spring) { model.resetCalibration() } } label: {
                     Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 15, weight: .regular))
                         .foregroundStyle(.white)
-                        .frame(width: 38, height: 36)
-                        .background(.black.opacity(0.4), in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
+                        .frame(width: 44, height: 32)
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Restablecer el ajuste")
             }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 4)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+            .environment(\.colorScheme, .dark)
+            .elevation(.medium)
         }
         .sensoryFeedback(.selection, trigger: model.calibration)
+        .sensoryFeedback(.selection, trigger: model.zoom) { old, new in abs(old - new) > 0.4 }
         .sensoryFeedback(.success, trigger: model.autoState) { _, new in new == .locked }
+    }
+
+    private func zoomText(_ zoom: Double) -> String {
+        zoom.formatted(.number.precision(.fractionLength(zoom.rounded() == zoom ? 0 : 1))) + "×"
     }
 
     private func status(_ model: PeakFinderModel) -> String {
         switch model.calibration {
         case .manual:
-            return "Arrastra para encajar las crestas con las montañas"
+            return "Arrastra para encajar las crestas"
         case .automatic:
             switch model.autoState {
-            case .searching: return "Buscando la línea de las montañas…"
-            case .locked: return "Encajado con la línea de las montañas"
-            case .unclear: return "No se ve bien el horizonte: prueba el ajuste manual"
+            case .searching: return "Buscando la línea de las montañas"
+            case .locked: return "Encajado con las montañas"
+            case .unclear: return "Horizonte poco claro: prueba el ajuste manual"
             }
         }
     }
@@ -160,26 +199,28 @@ struct PeakFinderView: View {
         case .ready:
             EmptyView()
         case .starting, .locating:
-            message(icon: "location", title: "Buscando dónde estás…", text: "Con cielo abierto el GPS tarda unos segundos.", progress: nil)
+            message(title: "Buscando dónde estás", text: "Con el cielo despejado el GPS tarda unos segundos.", progress: nil)
         case .loading(let fraction):
-            message(icon: "mountain.2", title: "Preparando las montañas de alrededor…",
+            message(title: "Preparando las montañas de alrededor",
                     text: "Se guardan en el iPhone: la próxima vez, aquí, sin conexión.", progress: fraction)
         case .denied(let text):
-            message(icon: "exclamationmark.triangle", title: "Falta un permiso", text: text, progress: nil, settings: true)
+            message(title: "Falta un permiso", text: text, progress: nil, settings: true)
         case .unsupported:
-            message(icon: "iphone.slash", title: "Este iPhone no puede", text: "«Picos a la vista» necesita un iPhone con ARKit.", progress: nil)
+            message(title: "Este iPhone no puede", text: "«Picos a la vista» necesita un iPhone con ARKit.", progress: nil)
         }
     }
 
-    private func message(icon: String, title: String, text: String, progress: Double?, settings: Bool = false) -> some View {
+    private func message(title: String, text: String, progress: Double?, settings: Bool = false) -> some View {
         VStack(spacing: Theme.Spacing.m) {
             if let progress {
                 ProgressRing(fraction: progress).frame(width: 46, height: 46)
             } else {
-                Image(systemName: icon).font(.system(size: 34, weight: .light)).foregroundStyle(Theme.Colors.accent)
+                PeakLensIcon(lineWidth: 1.4)
+                    .frame(width: 44, height: 44)
+                    .foregroundStyle(Theme.Colors.accent)
             }
-            Text(title).font(.sarrio(18, .bold)).foregroundStyle(.white).multilineTextAlignment(.center)
-            Text(text).font(.sarrio(14)).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center)
+            Text(title).font(.sarrio(18, .semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
+            Text(text).font(.sarrio(14)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if settings, let url = URL(string: UIApplication.openSettingsURLString) {
                 Link("Abrir Ajustes", destination: url)
@@ -191,7 +232,8 @@ struct PeakFinderView: View {
         }
         .padding(Theme.Spacing.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.black.opacity(0.72))
+        .background(.black.opacity(0.78))
+        .transition(.opacity)
     }
 }
 
@@ -207,6 +249,8 @@ private struct ARCameraView: UIViewRepresentable {
         view.scene = SCNScene()
         view.automaticallyUpdatesLighting = false
         view.rendersCameraGrain = false
+        view.rendersMotionBlur = false
+        view.preferredFramesPerSecond = 60
         return view
     }
 
@@ -215,152 +259,166 @@ private struct ARCameraView: UIViewRepresentable {
 
 // MARK: - Crestas y nombres
 
-/// Lo que se pinta sobre la cámara en cada fotograma: las crestas (más marcadas cuanto más cerca),
-/// la línea de las montañas que ha encontrado la calibración automática, y los nombres de los picos
-/// con su línea hasta la cima.
+/// Lo que se pinta sobre la cámara (`PeakFinderModel.frame`, que cambia en cada refresco): las
+/// crestas, más marcadas cuanto más cerca; la línea de las montañas que encuentra la calibración
+/// automática; y los nombres de los picos con su línea hasta la cima.
 private struct PeakFinderOverlay: View {
     let model: PeakFinderModel
-    let climbed: Set<Int64>
 
     var body: some View {
-        TimelineView(.animation) { _ in
-            let scene = PeakFinderScene(model: model, climbed: climbed)
-            ZStack(alignment: .topLeading) {
-                Canvas { context, _ in scene.draw(in: &context) }
-                ForEach(scene.labels) { label in
-                    Button { model.selected = label.sighted } label: {
-                        PeakFinderLabel(sighted: label.sighted, climbed: label.climbed)
-                    }
-                    .buttonStyle(.plain)
-                    .position(x: label.x, y: label.y)
+        let frame = model.frame
+        ZStack(alignment: .topLeading) {
+            Canvas { context, _ in Self.draw(frame, in: &context) }
+                .allowsHitTesting(false)
+            ForEach(frame.labels) { label in
+                Button { model.selected = label.sighted } label: {
+                    PeakFinderLabel(sighted: label.sighted, climbed: label.climbed)
                 }
+                .buttonStyle(.plain)
+                .opacity(label.alpha)
+                .allowsHitTesting(label.alpha > 0.5)
+                .position(x: label.x, y: label.y)
             }
+        }
+    }
+
+    nonisolated private static func draw(_ frame: PeakFinderFrame, in context: inout GraphicsContext) {
+        for ridge in frame.ridges {
+            // Profundidad: lejos, finas y tenues; cerca, más gruesas y claras
+            let width = 0.7 + 1.5 * ridge.nearness
+            let style = StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+            context.stroke(ridge.path, with: .color(.black.opacity(0.22 + 0.15 * ridge.nearness)),
+                           style: StrokeStyle(lineWidth: width + 1.4, lineCap: .round, lineJoin: .round))
+            context.stroke(ridge.path, with: .color(.white.opacity(0.32 + 0.58 * ridge.nearness)), style: style)
+        }
+        if let detected = frame.detected {
+            context.stroke(detected, with: .color(Theme.Colors.accent.opacity(0.75)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round, dash: [2, 5]))
+        }
+        for label in frame.labels {
+            // Línea fina desde el nombre hasta la cima, y un punto en la cima
+            var line = Path()
+            line.move(to: CGPoint(x: label.x, y: label.y + 19))
+            line.addLine(to: CGPoint(x: label.anchor.x, y: label.anchor.y - 4))
+            context.stroke(line, with: .color(.black.opacity(0.35 * label.alpha)), lineWidth: 2.2)
+            context.stroke(line, with: .color(.white.opacity(0.85 * label.alpha)), lineWidth: 0.9)
+            let dot = CGRect(x: label.anchor.x - 3.5, y: label.anchor.y - 3.5, width: 7, height: 7)
+            context.fill(Path(ellipseIn: dot.insetBy(dx: -1.2, dy: -1.2)), with: .color(.black.opacity(0.3 * label.alpha)))
+            context.fill(Path(ellipseIn: dot), with: .color((label.climbed ? Theme.Colors.accent : .white).opacity(label.alpha)))
         }
     }
 }
 
-/// Un nombre: el pico, su altitud y su distancia; con la bandera si ya lo has subido.
+/// Un nombre, sin caja: el pico y, debajo, su altitud y su distancia; la bandera si ya lo has subido.
 private struct PeakFinderLabel: View {
     let sighted: Panorama.SightedPeak
     let climbed: Bool
 
     var body: some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 0) {
             HStack(spacing: 4) {
                 if climbed {
-                    Image(systemName: "flag.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.Colors.accent)
+                    Image(systemName: "flag.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.Colors.accent)
                 }
-                Text(sighted.peak.displayName).font(.sarrio(14, .semibold)).foregroundStyle(.white)
+                Text(sighted.peak.displayName).font(.sarrio(15, .semibold)).foregroundStyle(.white)
             }
-            Text(PeakFinderScene.detail(sighted)).font(.sarrio(11, .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.85))
+            Text(PeakFinderFrame.detail(sighted))
+                .font(.sarrio(11, .medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.82))
         }
         .fixedSize()
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(.black.opacity(0.38), in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
-        .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
-        .accessibilityLabel("\(sighted.peak.displayName), \(PeakFinderScene.detail(sighted))")
+        .shadow(color: .black.opacity(0.8), radius: 1.2, y: 0.5)
+        .shadow(color: .black.opacity(0.45), radius: 6)
+        .frame(minWidth: 44, minHeight: 36)
+        .contentShape(Rectangle())
+        .accessibilityLabel("\(sighted.peak.displayName), \(PeakFinderFrame.detail(sighted))")
+        .accessibilityAddTraits(.isButton)
     }
 }
 
-/// Las cuentas de un fotograma: qué crestas y picos caen en la pantalla y dónde.
-private struct PeakFinderScene: Sendable {
-    struct Label: Identifiable, Sendable {
-        let sighted: Panorama.SightedPeak
-        let climbed: Bool
-        let x: Double
-        let y: Double
-        let anchor: CGPoint
-        var id: Int64 { sighted.id }
-    }
+// MARK: - Brújula
 
-    private var ridges: [(path: Path, distance: Double)] = []
-    private var detected = Path()
-    private(set) var labels: [Label] = []
-    private let accent = Theme.Colors.accent
+/// La brújula de arriba: una cinta con los grados que corre bajo una marca fija (el rumbo al que
+/// apunta la cámara), con los puntos cardinales y el rumbo exacto debajo.
+private struct CompassTape: View {
+    let heading: Double
+    /// Puntos por grado de la cinta.
+    private let scale: Double = 3
 
-    @MainActor
-    init(model: PeakFinderModel, climbed: Set<Int64>) {
-        guard let panorama = model.panorama, let projection = model.projection, model.phase == .ready else { return }
-        let heading = model.heading, pitch = model.pitch
-        // Solo lo que cae cerca del campo de visión
-        guard let center = PeakFinderGeometry.direction(at: CGPoint(x: projection.size.width / 2, y: projection.size.height / 2),
-                                                         projection: projection) else { return }
-        let halfWidth = Double(projection.size.width) / 2 / max(1, projection.pointsPerDegree)
-        let window = min(179, hypot(halfWidth, Double(projection.size.height) / 2 / max(1, projection.pointsPerDegree)) + 4)
-        func inView(_ worldAzimuth: Double) -> Bool { abs(Sight.azimuthDifference(center.azimuth, worldAzimuth)) <= window }
-
-        for ridge in panorama.ridges {
-            var path = Path()
-            var drawing = false
-            var total = 0.0
-            for point in ridge {
-                let azimuth = point.azimuth + heading
-                guard inView(azimuth),
-                      let p = PeakFinderGeometry.screenPoint(azimuth: azimuth, elevation: point.elevation + pitch, projection: projection) else {
-                    drawing = false
-                    continue
+    var body: some View {
+        VStack(spacing: 2) {
+            Canvas { context, size in
+                let mid = size.width / 2
+                let span = Int(mid / scale) + 2
+                let base = Int(heading.rounded(.down))
+                for offset in -span...span {
+                    let degree = base + offset
+                    guard degree % 5 == 0 else { continue }
+                    let x = mid + (Double(degree) - heading) * scale
+                    let normalized = ((degree % 360) + 360) % 360
+                    let major = normalized % 15 == 0
+                    var tick = Path()
+                    tick.move(to: CGPoint(x: x, y: 0))
+                    tick.addLine(to: CGPoint(x: x, y: major ? 8 : 4))
+                    context.stroke(tick, with: .color(.white.opacity(major ? 0.9 : 0.45)), lineWidth: 1)
+                    if normalized % 45 == 0 {
+                        let name = Sight.cardinal(Double(normalized))
+                        let text = Text(name).font(.sarrio(11, .semibold)).foregroundStyle(normalized == 0 ? Theme.Colors.accent : .white)
+                        context.draw(text, at: CGPoint(x: x, y: 17))
+                    } else if major {
+                        context.draw(Text("\(normalized)").font(.sarrio(9, .medium)).foregroundStyle(.white.opacity(0.7)), at: CGPoint(x: x, y: 17))
+                    }
                 }
-                if drawing { path.addLine(to: p) } else { path.move(to: p) }
-                drawing = true
-                total += point.distance
+                // La marca fija del centro
+                var caret = Path()
+                caret.move(to: CGPoint(x: mid - 4, y: 0))
+                caret.addLine(to: CGPoint(x: mid + 4, y: 0))
+                caret.addLine(to: CGPoint(x: mid, y: 5))
+                caret.closeSubpath()
+                context.fill(caret, with: .color(Theme.Colors.accent))
             }
-            if !path.isEmpty { ridges.append((path, total / Double(max(1, ridge.count)))) }
+            .frame(height: 24)
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.2),
+                                         .init(color: .black, location: 0.8), .init(color: .clear, location: 1)],
+                                 startPoint: .leading, endPoint: .trailing))
+            Text("\(Int(heading.rounded()) % 360)°")
+                .font(.sarrio(13, .semibold).monospacedDigit())
+                .foregroundStyle(.white)
         }
-        // De lejos a cerca: las cercanas, encima
-        ridges.sort { $0.distance > $1.distance }
-
-        if model.calibration == .automatic, model.detectedLine.count > 1 {
-            detected.move(to: model.detectedLine[0])
-            for p in model.detectedLine.dropFirst() { detected.addLine(to: p) }
-        }
-
-        // Los nombres: los picos más destacados (y los tuyos) que quepan sin pisarse
-        var candidates: [LabelLayout.Candidate] = []
-        var byId: [Int64: (Panorama.SightedPeak, CGPoint)] = [:]
-        for sighted in panorama.peaks {
-            let azimuth = sighted.azimuth + heading
-            guard inView(azimuth),
-                  let p = PeakFinderGeometry.screenPoint(azimuth: azimuth, elevation: sighted.elevation + pitch, projection: projection) else { continue }
-            let mine = climbed.contains(sighted.id)
-            let width = Double(max(sighted.peak.displayName.count * 8, Self.detail(sighted).count * 6)) + (mine ? 30 : 16)
-            candidates.append(LabelLayout.Candidate(id: sighted.id, x: p.x, y: p.y, width: width, height: 40,
-                                                    priority: PanoramaBuilder.score(sighted) + (mine ? 600 : 0)))
-            byId[sighted.id] = (sighted, p)
-        }
-        let placed = LabelLayout.place(candidates, width: projection.size.width, height: projection.size.height, top: 110)
-        labels = placed.compactMap { placement in
-            guard let (sighted, anchor) = byId[placement.id] else { return nil }
-            return Label(sighted: sighted, climbed: climbed.contains(sighted.id), x: placement.x, y: placement.y, anchor: anchor)
-        }
+        .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Rumbo \(Sight.cardinal(heading)) \(Int(heading.rounded()) % 360) grados")
     }
+}
 
-    func draw(in context: inout GraphicsContext) {
-        for ridge in ridges {
-            // Más gruesas y claras cuanto más cerca (profundidad)
-            let near = max(0, min(1, 1 - ridge.distance / 60_000))
-            let width = 0.8 + 1.4 * near
-            context.stroke(ridge.path, with: .color(.black.opacity(0.35)), style: StrokeStyle(lineWidth: width + 1.6, lineCap: .round, lineJoin: .round))
-            context.stroke(ridge.path, with: .color(.white.opacity(0.35 + 0.55 * near)), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
-        }
-        if !detected.isEmpty {
-            context.stroke(detected, with: .color(accent.opacity(0.85)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: [3, 4]))
-        }
-        for label in labels {
-            // Línea desde la etiqueta hasta la cima y un punto en la cima
-            var line = Path()
-            line.move(to: CGPoint(x: label.x, y: label.y + 20))
-            line.addLine(to: label.anchor)
-            context.stroke(line, with: .color(.white.opacity(0.8)), lineWidth: 1)
-            let dot = CGRect(x: label.anchor.x - 3.5, y: label.anchor.y - 3.5, width: 7, height: 7)
-            context.fill(Path(ellipseIn: dot), with: .color(.white))
-            context.stroke(Path(ellipseIn: dot), with: .color(label.climbed ? accent : .black.opacity(0.4)), lineWidth: 1.5)
-        }
-    }
+// MARK: - Icono
 
-    /// «3404 m · 12,4 km».
-    static func detail(_ sighted: Panorama.SightedPeak) -> String {
-        let km = (sighted.distance / 1000).formatted(.number.precision(.fractionLength(sighted.distance < 10_000 ? 1 : 0)))
-        let ele = sighted.peak.ele.map { "\($0.groupedInteger) m · " } ?? ""
-        return "\(ele)\(km) km"
+/// El icono de «Picos a la vista»: una lupa con montes dentro de la lente, en línea fina.
+struct PeakLensIcon: View {
+    var lineWidth: CGFloat = 1.5
+
+    var body: some View {
+        Canvas { context, size in
+            let w = min(size.width, size.height)
+            let lens = CGRect(x: w * 0.06, y: w * 0.06, width: w * 0.64, height: w * 0.64)
+            let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+            context.stroke(Path(ellipseIn: lens), with: .foreground, style: style)
+            // El mango, algo más grueso
+            var handle = Path()
+            let r = lens.width / 2, c = CGPoint(x: lens.midX, y: lens.midY)
+            handle.move(to: CGPoint(x: c.x + r * 0.72, y: c.y + r * 0.72))
+            handle.addLine(to: CGPoint(x: w * 0.94, y: w * 0.94))
+            context.stroke(handle, with: .foreground, style: StrokeStyle(lineWidth: lineWidth * 1.7, lineCap: .round))
+            // Dos montes dentro de la lente (recortados al cristal)
+            context.clip(to: Path(ellipseIn: lens.insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5)))
+            var mountains = Path()
+            let baseline = lens.minY + lens.height * 0.78
+            mountains.move(to: CGPoint(x: lens.minX - 1, y: baseline))
+            mountains.addLine(to: CGPoint(x: lens.minX + lens.width * 0.38, y: lens.minY + lens.height * 0.3))
+            mountains.addLine(to: CGPoint(x: lens.minX + lens.width * 0.56, y: lens.minY + lens.height * 0.52))
+            mountains.addLine(to: CGPoint(x: lens.minX + lens.width * 0.72, y: lens.minY + lens.height * 0.4))
+            mountains.addLine(to: CGPoint(x: lens.maxX + 1, y: baseline))
+            context.stroke(mountains, with: .foreground, style: style)
+        }
+        .accessibilityHidden(true)
     }
 }

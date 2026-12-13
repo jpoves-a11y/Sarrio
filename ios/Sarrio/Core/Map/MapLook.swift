@@ -84,10 +84,13 @@ enum MapDecor {
     private static let trailLayer = "sarrio-trail"
     private static let peaksSource = "sarrio-around"
     private static let peaksLayer = "sarrio-around-label"
+    private static let detailSource = "sarrio-satellite-detail"
+    private static let detailLayer = "sarrio-satellite-detail"
 
     /// Con el estilo ya cargado: la configuración del mapa elegido, el relieve 3D, el sombreado y la
     /// atmósfera, y las curvas y senderos si están activadas. `lightPreset`: la luz del sol (Standard).
-    static func prepare(_ map: StyleManager, look: MapLook = .current, lightPreset: String? = nil) {
+    /// `detail`: el satélite al máximo detalle de cerca (los mapas que se miran y se acercan con los dedos).
+    static func prepare(_ map: StyleManager, look: MapLook = .current, lightPreset: String? = nil, detail: Bool = false) {
         var config: [String: Any] = [:]
         switch look {
         case .satellite:
@@ -110,6 +113,7 @@ enum MapDecor {
         ReplayScene.addTerrain(to: map)
         if look == .satellite && MapLook.trees3D { addSatelliteUnderTrees(map) }
         // El topográfico trae su propio sombreado
+        if detail && look == .satellite { addDetailImagery(map) }
         if look != .topo { addHillshade(map, strong: look == .relief) }
         // Profundidad aérea: las cumbres lejanas se aclaran hacia el horizonte, sin tapar las cercanas
         try? map.setAtmosphereProperty("range", value: [1.5, 14])
@@ -131,6 +135,23 @@ enum MapDecor {
             layer.slot = .bottom
             try? map.addLayer(layer)
         }
+    }
+
+    /// De cerca, el satélite con el doble de detalle: las mismas imágenes de Mapbox pedidas en teselas de
+    /// 256 (un nivel de zoom más que las del estilo). Solo desde el zoom 12: de lejos no se nota y
+    /// cargaría el cuádruple de teselas. Debajo del sombreado, de la ruta y de las banderas.
+    static func addDetailImagery(_ map: StyleManager) {
+        if !map.sourceExists(withId: detailSource) {
+            var source = RasterSource(id: detailSource)
+            source.url = "mapbox://mapbox.satellite"
+            source.tileSize = 256
+            try? map.addSource(source)
+        }
+        guard !map.layerExists(withId: detailLayer) else { return }
+        var layer = RasterLayer(id: detailLayer, source: detailSource)
+        layer.slot = .bottom
+        layer.minZoom = 12
+        try? map.addLayer(layer)
     }
 
     /// Sombreado del relieve: sutil sobre el satélite (marca crestas y canales); más marcado en el

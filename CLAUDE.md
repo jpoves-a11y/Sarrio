@@ -30,7 +30,15 @@ El plan completo por fases está en el README.
   - El relieve son los Terrain Tiles abiertos de AWS, guardados en el iPhone (`TerrainTileStore`).
   - La orientación sale de ARKit con `gravityAndHeading`.
   - Calibración automática o manual (arrastrando).
+  - Zoom digital con los dedos o con el botón (hasta 5×).
+  - Cada fotograma lo calcula el modelo (`PeakFinderModel.frame`): direcciones precalculadas y una sola matriz de cámara × calibración.
+  - Los nombres priorizan el pico al que miras y el de primer plano, y conservan su sitio entre fotogramas (no se los quita uno de detrás).
   - Al tocar un pico, su vuelo 3D y sus cifras (`PeakSightSheet`).
+  - Su icono es una lupa con montes (`PeakLensIcon`).
+- **Detalle de cerca:** el mapa de cada cumbre (`Terrain3DView`) y el globo:
+  - añaden de cerca (zoom ≥ 12) el satélite al doble de detalle (`MapDecor.addDetailImagery`, teselas de 256);
+  - guardan 512 teselas en caché;
+  - van con antialiasing ×4.
 - **Replay 3D:** el motor (`SarrioKit/Replay`: plan, cámara, tiempos, sol) sigue los tiempos y la cámara del replay de KM2 (repo `runna-io`), sin la bandera. Se reproduce en Mapbox (`Features/Replay`) con un CADisplayLink, precargando antes todas las vistas; el tiempo atmosférico sale de WeatherKit y se pinta sobre el cristal (`WetGlassView`).
 - **La detección de cumbres se hace en el iPhone** (`SarrioKit.PeakDetector`). Los picos viajan dentro de la app (`peaks.tsv`, `SarrioKit.PeakBundle`), generados en cada build de TestFlight desde Turso (`backend/scripts/export-peaks-bundle.mjs`). Solo se piden al servidor (`GET /v1/peaks/pack/:cell`) las celdas que la copia no cubre, o todas si `GET /v1/peaks/version` es más nuevo que la copia. Si importas regiones nuevas, añádelas a `BUNDLED_REGIONS` en ese script.
 - **Emblemas y retos:**
