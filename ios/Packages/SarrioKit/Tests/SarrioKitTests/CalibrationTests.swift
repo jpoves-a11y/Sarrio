@@ -78,6 +78,25 @@ final class SkylineMatcherTests: XCTestCase {
         XCTAssertFalse(unclear.confident)
         XCTAssertNil(SkylineMatcher.fit(observed: Array(flat.prefix(5)), skyline: { _ in 1 }))
     }
+
+    func testSearchesOnlyWithinTheCompassError() throws {
+        let observed = stride(from: 30.0, through: 70.0, by: 0.5).map { (azimuth: $0, elevation: skyline($0 - 12)) }
+        let wide = try XCTUnwrap(SkylineMatcher.fit(observed: observed, skyline: skyline))
+        XCTAssertEqual(wide.heading, 12, accuracy: 0.15)
+        // Con la brújula a ±6° no se va más allá (ni al afinar), y no da el encaje por bueno
+        let capped = try XCTUnwrap(SkylineMatcher.fit(observed: observed, skyline: skyline, headingRange: -6...6, pitchRange: -3...3))
+        XCTAssertLessThanOrEqual(abs(capped.heading), 6)
+        XCTAssertLessThanOrEqual(abs(capped.pitch), 3)
+        XCTAssertFalse(capped.confident)
+    }
+
+    func testTheCapIsTheCompassAccuracy() {
+        XCTAssertEqual(SkylineMatcher.headingTolerance(compassAccuracy: nil), 15)
+        XCTAssertEqual(SkylineMatcher.headingTolerance(compassAccuracy: -1), 15)
+        XCTAssertEqual(SkylineMatcher.headingTolerance(compassAccuracy: 2), 5)
+        XCTAssertEqual(SkylineMatcher.headingTolerance(compassAccuracy: 11.5), 11.5)
+        XCTAssertEqual(SkylineMatcher.headingTolerance(compassAccuracy: 45), 20)
+    }
 }
 
 final class LabelLayoutTests: XCTestCase {

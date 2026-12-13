@@ -124,9 +124,10 @@ public enum SkylineMatcher {
             h += 0.25
         }
         guard var best = costs.min(by: { $0.cost < $1.cost }) else { return nil }
-        // Afinar alrededor del mejor
-        var fine = best.heading - 0.25
-        while fine <= best.heading + 0.25 + 1e-9 {
+        // Afinar alrededor del mejor, sin salirse del margen
+        var fine = max(headingRange.lowerBound, best.heading - 0.25)
+        let fineEnd = min(headingRange.upperBound, best.heading + 0.25)
+        while fine <= fineEnd + 1e-9 {
             let e = evaluate(fine)
             if e.cost < best.cost { best = (fine, e.pitch, e.cost) }
             fine += 0.05
@@ -139,6 +140,16 @@ public enum SkylineMatcher {
         let confident = best.cost < 0.35 && typical - best.cost > 0.25 && span >= 6
         return Fit(heading: best.heading, pitch: best.pitch, residual: best.cost, confident: confident)
     }
+
+    /// Hasta dónde se deja corregir el giro, a mano o solo: la desviación natural de la brújula del
+    /// iPhone en ese momento (su `headingAccuracy`, en grados), entre 5° y 20°; 15° si iOS no la da.
+    public static func headingTolerance(compassAccuracy: Double?) -> Double {
+        guard let accuracy = compassAccuracy, accuracy.isFinite, accuracy > 0 else { return 15 }
+        return min(20, max(5, accuracy))
+    }
+
+    /// Y el desfase vertical, unos pocos grados: la gravedad apenas se desvía.
+    public static let pitchTolerance: Double = 3
 }
 
 /// Reparte los nombres de los picos por la pantalla sin que se pisen: cada uno encima de su cima y,

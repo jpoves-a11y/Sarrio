@@ -45,8 +45,12 @@ struct PeakFinderFrame: Sendable {
         var id: Int64 { sighted.id }
     }
 
+    /// Las crestas de delante, de lejos a cerca (así se pintan: las cercanas, encima).
     var ridges: [Ridge] = []
+    /// El horizonte: una sola línea continua, la de arriba.
+    var skyline: Path?
     var labels: [Label] = []
+    /// La línea de las montañas que ve la cámara (solo cuando la calibración automática encaja).
     var detected: Path?
     /// Hacia dónde mira la cámara (rumbo verdadero, ya calibrado).
     var facing: Double = 0
@@ -60,7 +64,8 @@ struct PeakFinderFrame: Sendable {
 ///   `TerrainTileStore` y los picos de `PeakPackStore`.
 /// - Encajarlo con la imagen, porque la brújula se desvía unos grados: solo (`automatic`: se detecta la
 ///   línea de las montañas en la imagen y se encaja con el horizonte calculado) o a mano (`manual`:
-///   arrastrando).
+///   arrastrando). Nunca más allá de la desviación natural de la brújula en ese momento
+///   (`headingLimit`, de su `headingAccuracy`).
 ///
 /// Cada fotograma se calcula en el refresco de pantalla: las direcciones de crestas y picos están
 /// precalculadas y se proyectan con una sola matriz (cámara × calibración), sin trigonometría.
@@ -101,6 +106,10 @@ final class PeakFinderModel: NSObject {
     }
     private(set) var autoState: AutoState = .searching
     private(set) var zoom: Double = 1
+    /// Hasta cuántos grados a cada lado se deja corregir el giro: lo que se desvía la brújula ahora.
+    private(set) var headingLimit: Double = 15
+    /// El ajuste a mano ha llegado al tope (con un toque al llegar).
+    private(set) var pinned = false
     var selected: Panorama.SightedPeak?
     /// Tus cumbres (llevan bandera y prioridad al poner nombres).
     @ObservationIgnored var climbed: Set<Int64> = []
@@ -126,7 +135,9 @@ final class PeakFinderModel: NSObject {
     @ObservationIgnored private var lastDetection: CFTimeInterval = 0
     @ObservationIgnored private var misses = 0
     @ObservationIgnored private var detectedPoints: [CGPoint] = []
-    /// Direcciones precalculadas (vectores unitarios en el mundo de ARKit) de crestas y picos.
+    /// Direcciones precalculadas (vectores unitarios en el mundo de ARKit) del horizonte, las crestas y
+    /// los picos.
+    @ObservationIgnored private var skylineVectors: [SIMD3<Float>] = []
     @ObservationIgnored private var ridgeVectors: [[SIMD3<Float>]] = []
     @ObservationIgnored private var ridgeNearness: [Double] = []
     @ObservationIgnored private var peakVectors: [SIMD3<Float>] = []
@@ -159,6 +170,11 @@ final class PeakFinderModel: NSObject {
             return
         }
         if locationManager.authorizationStatus == .notDetermined { locationManager.requestWhenInUseAuthorization() }
+        // La brújula: lo que se desvía ahora es el tope del ajuste
+        if CLLocationManager.headingAvailable() {
+            locationManager.headingFilter = 1
+            locationManager.startUpdatingHeading()
+        }
         phase = .locating
 
         // El mundo de ARKit alineado con la gravedad y el norte (de la brújula): x este, y arriba, −z norte.
@@ -187,6 +203,7 @@ final class PeakFinderModel: NSObject {
         link = nil
         locationTask?.cancel()
         locationTask = nil
+        locationManager.stopUpdatingHeading()
         session.pause()
     }
 
@@ -223,6 +240,7 @@ final class PeakFinderModel: NSObject {
             PanoramaBuilder.build(observer: observer, model: model, peaks: peaks)
         }.value
         // Las direcciones, una vez: en cada fotograma solo se multiplican por una matriz
+        skylineVectors = built.skylineContour().map { PeakFinderGeometry.vector(azimuth: $0.azimuth, elevation: $0.elevation) }
         ridgeVectors = built.ridges.map { ridge in ridge.map { PeakFinderGeometry.vector(azimuth: $0.azimuth, elevation: $0.elevation) } }
         ridgeNearness = built.ridges.map { ridge in
             let mean = ridge.reduce(0) { $0 + $1.distance } / Double(max(1, ridge.count))
@@ -260,13 +278,20 @@ final class PeakFinderModel: NSObject {
         if phase == .locating, [.denied, .restricted].contains(locationManager.authorizationStatus) {
             phase = .denied("Sarrio necesita tu ubicación para saber qué picos tienes delante. Actívala en Ajustes → Sarrio → Ubicación.")
         }
+        // El tope del ajuste sigue a la brújula (en grados enteros: no cambia a cada fotograma)
+        let limit = SkylineMatcher.headingTolerance(compassAccuracy: locationManager.heading?.headingAccuracy).rounded()
+        if limit != headingLimit { headingLimit = limit }
         guard let arFrame = session.currentFrame, viewport.width > 0, viewport.height > 0 else { return }
 
-        // La calibración automática se acerca a su objetivo sin saltos
+        // La calibración automática se acerca a su objetivo sin saltos; y nada pasa del tope (si la
+        // brújula mejora, se vuelve a él también sin saltos)
+        headingTarget = max(-headingLimit, min(headingLimit, headingTarget))
+        let k = min(1, dt * 4)
         if calibration == .automatic {
-            let k = min(1, dt * 4)
             heading += Sight.azimuthDifference(heading, headingTarget) * k
             pitch += (pitchTarget - pitch) * k
+        } else if abs(heading) > headingLimit {
+            heading += (max(-headingLimit, min(headingLimit, heading)) - heading) * k
         }
 
         let camera = arFrame.camera
@@ -311,21 +336,45 @@ final class PeakFinderModel: NSObject {
             return projection.zoomed(CGPoint(x: Double(x + 1) / 2 * size.width, y: Double(1 - y) / 2 * size.height))
         }
 
-        // Crestas: de lejos a cerca (las cercanas, encima)
+        // Crestas, de lejos a cerca (las cercanas, encima): líneas suaves por sus puntos
         for index in ridgeNearness.indices.sorted(by: { ridgeNearness[$0] < ridgeNearness[$1] }) {
             var path = Path()
-            var drawing = false
+            var run: [CGPoint] = []
             for v in ridgeVectors[index] {
-                guard let p = project(v) else { drawing = false; continue }
-                if drawing { path.addLine(to: p) } else { path.move(to: p) }
-                drawing = true
+                if let p = project(v) {
+                    run.append(p)
+                } else {
+                    PeakFinderGeometry.addSmooth(run, to: &path)
+                    run.removeAll(keepingCapacity: true)
+                }
             }
+            PeakFinderGeometry.addSmooth(run, to: &path)
             if !path.isEmpty { frame.ridges.append(.init(path: path, nearness: ridgeNearness[index])) }
         }
 
-        if calibration == .automatic, detectedPoints.count > 1 {
+        // El horizonte, una sola línea. Da la vuelta entera: se empieza por un punto que no se ve, para
+        // no cortarlo donde se cierra (en el norte)
+        if !skylineVectors.isEmpty {
+            let points = skylineVectors.map { project($0) }
+            let start = points.firstIndex { $0 == nil } ?? 0
             var path = Path()
-            path.addLines(detectedPoints)
+            var run: [CGPoint] = []
+            for k in 1...points.count {
+                if let p = points[(start + k) % points.count] {
+                    run.append(p)
+                } else {
+                    PeakFinderGeometry.addSmooth(run, to: &path)
+                    run.removeAll(keepingCapacity: true)
+                }
+            }
+            PeakFinderGeometry.addSmooth(run, to: &path)
+            if !path.isEmpty { frame.skyline = path }
+        }
+
+        // Lo que ve la cámara, solo cuando encaja con el horizonte calculado
+        if calibration == .automatic, autoState == .locked, detectedPoints.count > 1 {
+            var path = Path()
+            PeakFinderGeometry.addSmooth(detectedPoints, to: &path)
             frame.detected = path
         }
 
@@ -390,6 +439,9 @@ final class PeakFinderModel: NSObject {
         let toView = CGAffineTransform(translationX: 0.5, y: 0.5).scaledBy(x: 1 / zoom, y: 1 / zoom).translatedBy(x: -0.5, y: -0.5)
         guard let luma = PeakFinderGeometry.lumaGrid(frame.capturedImage, toImage: toView.concatenating(toImage), columns: columns, rows: rows) else { return }
         let heading = self.heading, pitch = self.pitch
+        // Solo se busca dentro de lo que se desvía la brújula
+        let headingRange = -headingLimit...headingLimit
+        let pitchRange = -SkylineMatcher.pitchTolerance...SkylineMatcher.pitchTolerance
         // Dónde se espera el horizonte en cada columna (el calculado, con la calibración de ahora)
         let prior: [Double?] = (0..<columns).map { c in
             let x = (Double(c) + 0.5) / Double(columns) * projection.size.width
@@ -413,7 +465,8 @@ final class PeakFinderModel: NSObject {
                     }
                 }
             }
-            let fit = SkylineMatcher.fit(observed: observed, skyline: { panorama.skylineAngle(at: $0) })
+            let fit = SkylineMatcher.fit(observed: observed, skyline: { panorama.skylineAngle(at: $0) },
+                                         headingRange: headingRange, pitchRange: pitchRange)
             let found = line
             await MainActor.run { self?.detected(fit: fit, line: found) }
         }
@@ -436,14 +489,25 @@ final class PeakFinderModel: NSObject {
 
     // MARK: Calibración a mano
 
-    /// Arrastrar mueve las crestas y los nombres con el dedo (desde la calibración de cuando empezó).
+    /// Arrastrar mueve las crestas y los nombres con el dedo (desde la calibración de cuando empezó),
+    /// hasta el tope: lo que se desvía la brújula en giro, y unos pocos grados en vertical.
     func adjust(from start: (heading: Double, pitch: Double), translation: CGSize) {
         if calibration != .manual { calibration = .manual }
         let k = max(1, projection?.pointsPerDegree ?? 8)
-        heading = start.heading + Double(translation.width) / k
-        pitch = max(-5, min(5, start.pitch - Double(translation.height) / k))
+        let wantedHeading = start.heading + Double(translation.width) / k
+        let wantedPitch = start.pitch - Double(translation.height) / k
+        let pitchLimit = SkylineMatcher.pitchTolerance
+        heading = max(-headingLimit, min(headingLimit, wantedHeading))
+        pitch = max(-pitchLimit, min(pitchLimit, wantedPitch))
         headingTarget = heading
         pitchTarget = pitch
+        let atLimit = heading != wantedHeading || pitch != wantedPitch
+        if atLimit != pinned { pinned = atLimit }
+    }
+
+    /// Al soltar el dedo.
+    func endAdjust() {
+        if pinned { pinned = false }
     }
 
     func resetCalibration() {
@@ -451,6 +515,7 @@ final class PeakFinderModel: NSObject {
         pitch = 0
         headingTarget = 0
         pitchTarget = 0
+        pinned = false
         autoState = .searching
         misses = 0
         detectedPoints = []
@@ -489,6 +554,22 @@ enum PeakFinderGeometry {
         place.columns.2 = SIMD4<Float>(0, 0, 1_000, 0)
         place.columns.3 = SIMD4<Float>(projection.camera, 1)
         return projection.viewProjection * place * tilt * turn
+    }
+
+    /// Añade una línea suave por los puntos: curvas por los puntos medios de cada tramo, sin las
+    /// esquinas de una polilínea (de cerca, con zoom, se notarían).
+    static func addSmooth(_ points: [CGPoint], to path: inout Path) {
+        guard points.count > 1 else { return }
+        path.move(to: points[0])
+        guard points.count > 2 else {
+            path.addLine(to: points[1])
+            return
+        }
+        for i in 1..<(points.count - 1) {
+            let mid = CGPoint(x: (points[i].x + points[i + 1].x) / 2, y: (points[i].y + points[i + 1].y) / 2)
+            path.addQuadCurve(to: mid, control: points[i])
+        }
+        path.addLine(to: points[points.count - 1])
     }
 
     /// Dónde cae en la pantalla (con zoom) una dirección del mundo de ARKit (nil si queda detrás).

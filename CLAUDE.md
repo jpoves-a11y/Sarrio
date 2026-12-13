@@ -29,7 +29,8 @@ El plan completo por fases está en el README.
     - `LabelLayout`.
   - El relieve son los Terrain Tiles abiertos de AWS, guardados en el iPhone (`TerrainTileStore`).
   - La orientación sale de ARKit con `gravityAndHeading`.
-  - Calibración automática o manual (arrastrando).
+  - Líneas: el horizonte es una sola línea continua (`Panorama.skylineContour`) y va aparte de las crestas; las crestas de delante se unen sin cortes (huecos de 1-2 rayos, el norte) y se ordenan en `PanoramaBuilder.organize` (≥ 3°, separadas del horizonte y entre sí, como mucho 3 una encima de otra). En pantalla, curvas suaves.
+  - Calibración automática o manual (arrastrando), nunca más allá de la desviación de la brújula en ese momento (`SkylineMatcher.headingTolerance`, de `headingAccuracy`, 5-20°).
   - Zoom digital con los dedos o con el botón (hasta 5×).
   - Cada fotograma lo calcula el modelo (`PeakFinderModel.frame`): direcciones precalculadas y una sola matriz de cámara × calibración.
   - Los nombres priorizan el pico al que miras y el de primer plano, y conservan su sitio entre fotogramas (no se los quita uno de detrás).

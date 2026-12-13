@@ -41,8 +41,9 @@ public enum Sight {
     }
 }
 
-/// Lo que se ve desde un punto: el horizonte en 360°, las crestas (las siluetas de las montañas, de
-/// cerca a lejos) y los picos que se ven de verdad: los que tapa una montaña delante no cuentan.
+/// Lo que se ve desde un punto: el horizonte en 360° (una línea continua), las crestas que se
+/// recortan por delante de él (las siluetas de las montañas de delante, largas y bien separadas) y
+/// los picos que se ven de verdad: los que tapa una montaña delante no cuentan.
 /// Acimut en grados desde el norte en sentido horario; elevación en grados sobre la horizontal.
 public struct Panorama: Sendable {
     public struct Observer: Sendable, Equatable {
@@ -82,7 +83,8 @@ public struct Panorama: Sendable {
     public let skyline: [Double]
     /// A qué distancia está el horizonte en cada uno de esos acimuts.
     public let skylineDistance: [Double]
-    /// Las crestas, cada una una línea de puntos de izquierda a derecha.
+    /// Las crestas por delante del horizonte (sin él), de más a menos importantes: cada una, una línea
+    /// de puntos de izquierda a derecha, ya suavizada.
     public let ridges: [[RidgePoint]]
     /// Picos a la vista, de más a menos destacados.
     public let peaks: [SightedPeak]
@@ -107,6 +109,16 @@ public struct Panorama: Sendable {
         let i = Int(x) % n, j = (i + 1) % n
         let f = x - Double(Int(x))
         return skyline[i] * (1 - f) + skyline[j] * f
+    }
+
+    /// El horizonte como una sola línea continua de 360°: un punto por rayo, suavizado unos
+    /// `smoothing` grados a cada lado (sin los escalones del relieve). Vacío sin relieve.
+    public func skylineContour(smoothing: Double = 0.5) -> [RidgePoint] {
+        guard hasTerrain, !skyline.isEmpty, skylineDistance.count == skyline.count else { return [] }
+        let n = skyline.count, step = 360 / Double(n)
+        let radius = min(n / 4, max(0, Int((smoothing / step).rounded())))
+        let elevations = PanoramaBuilder.smooth(skyline, radius: radius, circular: true)
+        return (0..<n).map { RidgePoint(azimuth: Double($0) * step, elevation: elevations[$0], distance: skylineDistance[$0]) }
     }
 }
 
@@ -142,8 +154,9 @@ public enum PanoramaBuilder {
         var skylineDistance = [Double](repeating: options.radius, count: n)
         // El máximo ángulo visto hasta cada muestra de cada rayo (para saber qué tapa a cada pico)
         var profile = [Float](repeating: -90, count: hasTerrain ? n * samples : 0)
-        // Siluetas de cada rayo: donde lo visible pasa a quedar tapado (el filo de una cresta)
-        var silhouettes = [[(elevation: Double, distance: Double)]](repeating: [], count: n)
+        // Siluetas de cada rayo por delante del horizonte: donde lo visible pasa a quedar tapado (el
+        // filo de una cresta con un valle detrás). El horizonte va aparte, como una línea continua
+        var silhouettes = [[Silhouette]](repeating: [], count: n)
 
         if hasTerrain {
             let r = Double.pi / 180
@@ -160,7 +173,7 @@ public enum PanoramaBuilder {
                 var visibleRun = false
                 var hiddenSince: Double?
                 var lastVisible: (elevation: Double, distance: Double)?
-                var events: [(elevation: Double, distance: Double)] = []
+                var events: [Silhouette] = []
                 for i in 0..<samples {
                     let sinLat2 = sinLat1 * cosDelta[i] + cosLat1 * sinDelta[i] * cosA
                     let lat2 = asin(sinLat2)
@@ -171,7 +184,8 @@ public enum PanoramaBuilder {
                             // Visible. Si veníamos de un tramo tapado lo bastante largo, la silueta de
                             // antes era el filo de una cresta con un valle detrás
                             if let since = hiddenSince, let edge = lastVisible, distances[i] - since >= max(250, edge.distance * 0.04) {
-                                events.append(edge)
+                                events.append(Silhouette(elevation: edge.elevation, distance: edge.distance,
+                                                         depth: distances[i] - edge.distance))
                             }
                             hiddenSince = nil
                             best = angle
@@ -185,9 +199,7 @@ public enum PanoramaBuilder {
                     }
                     profile[j * samples + i] = Float(best)
                 }
-                // El horizonte siempre es una silueta
                 if best > -90 {
-                    events.append((best, bestDistance))
                     skyline[j] = best
                     skylineDistance[j] = bestDistance
                 }
@@ -195,7 +207,7 @@ public enum PanoramaBuilder {
             }
         }
 
-        let ridges = hasTerrain ? link(silhouettes, steps: n) : []
+        let ridges = hasTerrain ? organize(link(silhouettes, steps: n), skyline: skyline, steps: n) : []
 
         // Picos a la vista
         var sighted: [Panorama.SightedPeak] = []
@@ -239,39 +251,181 @@ public enum PanoramaBuilder {
         (p.onSkyline ? 1_000 : 0) + (p.peak.ele ?? 0) / 4 + p.elevation * 40 - p.distance / 200
     }
 
+    /// Un filo visto en un rayo, y cuánto valle esconde detrás (metros tapados hasta que vuelve a
+    /// verse terreno): cuanto más hondo, más se nota en la imagen.
+    struct Silhouette: Sendable {
+        var elevation: Double
+        var distance: Double
+        var depth: Double
+    }
+
+    /// Una cresta mientras se une: sus siluetas y el rayo de cada una. Los rayos se cuentan seguidos
+    /// pasado el norte (…, n − 1, n, n + 1…): una cresta que lo cruza no se parte.
+    struct Chain: Sendable {
+        var bins: [Int] = []
+        var points: [Silhouette] = []
+    }
+
     /// Une las siluetas de rayos vecinos en crestas: el mismo filo aparece en el rayo de al lado a una
-    /// distancia y un ángulo parecidos. Las crestas muy cortas (ruido) se descartan.
-    static func link(_ silhouettes: [[(elevation: Double, distance: Double)]], steps n: Int) -> [[Panorama.RidgePoint]] {
-        struct Chain { var points: [Panorama.RidgePoint]; var open = true }
+    /// distancia y un ángulo parecidos (con más margen cuanto más empinado se ve y más rayos se salta).
+    /// Una cresta sigue abierta aunque le falten uno o dos rayos; y se empieza a contar donde no hay
+    /// ninguna, así que tampoco se corta en el norte.
+    static func link(_ silhouettes: [[Silhouette]], steps n: Int) -> [Chain] {
+        guard n > 0, silhouettes.count == n else { return [] }
+        // Se empieza justo después del tramo más largo sin siluetas
+        var start = 0, longest = 0, run = 0
+        for k in 0..<(2 * n) {
+            if silhouettes[k % n].isEmpty {
+                run += 1
+                if run > longest, run <= n {
+                    longest = run
+                    start = (k + 1) % n
+                }
+            } else {
+                run = 0
+            }
+        }
+        if longest >= n { return [] }
+        if longest == 0 {
+            start = silhouettes.indices.min(by: { silhouettes[$0].count < silhouettes[$1].count }) ?? 0
+        }
+        let maxGap = 3 // de un punto al siguiente, como mucho dos rayos sin ella
         var chains: [Chain] = []
-        var openIndices: [Int] = []
-        for j in 0..<n {
-            let azimuth = Double(j) * 360 / Double(n)
+        var open: [Int] = []
+        for bin in start..<(start + n) {
             var used = Set<Int>()
-            var nextOpen: [Int] = []
-            for event in silhouettes[j].sorted(by: { $0.distance < $1.distance }) {
+            var touched: [Int] = []
+            for event in silhouettes[bin % n].sorted(by: { $0.distance < $1.distance }) {
                 var best: (index: Int, cost: Double)?
-                for c in openIndices where !used.contains(c) {
-                    guard let last = chains[c].points.last else { continue }
-                    let dd = abs(last.distance - event.distance)
-                    let de = abs(last.elevation - event.elevation)
-                    guard dd <= last.distance * 0.12 + 150, de <= 0.8 else { continue }
-                    let cost = dd / (last.distance + 1) + de / 0.8
+                for c in open where !used.contains(c) {
+                    guard let lastBin = chains[c].bins.last, let last = chains[c].points.last else { continue }
+                    let gap = Double(bin - lastBin)
+                    let maxDistance = (0.08 + 0.04 * gap) * last.distance + 150
+                    let maxElevation = (0.8 + 0.04 * abs(last.elevation)) * (0.5 + 0.5 * gap)
+                    let dd = abs(last.distance - event.distance), de = abs(last.elevation - event.elevation)
+                    guard dd <= maxDistance, de <= maxElevation else { continue }
+                    let cost = dd / maxDistance + de / maxElevation + 0.3 * (gap - 1)
                     if best == nil || cost < best!.cost { best = (c, cost) }
                 }
-                let point = Panorama.RidgePoint(azimuth: azimuth, elevation: event.elevation, distance: event.distance)
+                let index: Int
                 if let best {
-                    chains[best.index].points.append(point)
-                    used.insert(best.index)
-                    nextOpen.append(best.index)
+                    index = best.index
+                    chains[index].bins.append(bin)
+                    chains[index].points.append(event)
                 } else {
-                    chains.append(Chain(points: [point]))
-                    nextOpen.append(chains.count - 1)
+                    chains.append(Chain(bins: [bin], points: [event]))
+                    index = chains.count - 1
+                }
+                used.insert(index)
+                touched.append(index)
+            }
+            // Siguen abiertas las que aún pueden continuar en el rayo siguiente
+            open = touched + open.filter { !used.contains($0) && bin + 1 - (chains[$0].bins.last ?? bin) <= maxGap }
+        }
+        return chains
+    }
+
+    /// Deja solo las crestas que se leen bien: largas (al menos `minSpan` grados), separadas del
+    /// horizonte (`skylineGap`) y entre sí (`ridgeGap`), y como mucho `layers` una encima de otra en
+    /// cada dirección. Eligen primero las más importantes: largas, cercanas y con un valle hondo
+    /// detrás. Donde una se pega a otra (o al horizonte) tres rayos o más, se corta; cada trozo que
+    /// queda, suavizado.
+    static func organize(_ chains: [Chain], skyline: [Double], steps n: Int, minSpan: Double = 3,
+                         skylineGap: Double = 0.2, ridgeGap: Double = 0.3, layers: Int = 3,
+                         limit: Int = 120) -> [[Panorama.RidgePoint]] {
+        guard n > 0, skyline.count == n else { return [] }
+        let step = 360 / Double(n)
+        let minBins = max(2, Int((minSpan / step).rounded(.up)))
+        func span(_ chain: Chain) -> Int { (chain.bins.last ?? 0) - (chain.bins.first ?? 0) }
+        func importance(_ chain: Chain) -> Double {
+            let mean = chain.points.reduce(0) { $0 + $1.distance } / Double(chain.points.count)
+            let nearness = max(0, min(1, 1 - mean / 40_000))
+            let depths = chain.points.map { $0.depth / max(1, $0.distance) }.sorted()
+            let prominence = min(1, depths[depths.count / 2])
+            return Double(span(chain)) * step * (0.35 + nearness) * (0.35 + prominence)
+        }
+        let ranked = chains.filter { $0.points.count >= 4 && span($0) >= minBins }
+            .map { (chain: $0, importance: importance($0)) }
+            .sorted { $0.importance > $1.importance }
+
+        // Las crestas ya elegidas que pasan por cada rayo (su ángulo)
+        var taken = [[Double]](repeating: [], count: n)
+        var ridges: [[Panorama.RidgePoint]] = []
+        for candidate in ranked {
+            guard ridges.count < limit else { break }
+            let chain = candidate.chain
+            let keep = chain.bins.indices.map { i -> Bool in
+                let k = chain.bins[i] % n, elevation = chain.points[i].elevation
+                return skyline[k] - elevation >= skylineGap && taken[k].count < layers
+                    && !taken[k].contains { abs($0 - elevation) < ridgeGap }
+            }
+            for piece in pieces(of: chain, keep: keep) where piece.points.count >= 4 && span(piece) >= minBins {
+                // Ocupa sus rayos, también los que se salta
+                for i in piece.bins.indices {
+                    taken[piece.bins[i] % n].append(piece.points[i].elevation)
+                    guard i + 1 < piece.bins.count else { continue }
+                    let gap = piece.bins[i + 1] - piece.bins[i]
+                    for g in stride(from: 1, to: gap, by: 1) {
+                        let f = Double(g) / Double(gap)
+                        taken[(piece.bins[i] + g) % n].append(piece.points[i].elevation * (1 - f) + piece.points[i + 1].elevation * f)
+                    }
+                }
+                let elevations = smooth(piece.points.map(\.elevation), radius: 2, circular: false)
+                ridges.append(piece.bins.indices.map { i in
+                    Panorama.RidgePoint(azimuth: Sight.normalizedAzimuth(Double(piece.bins[i]) * step),
+                                        elevation: elevations[i], distance: piece.points[i].distance)
+                })
+            }
+        }
+        return ridges
+    }
+
+    /// Parte una cresta donde se descartan tres puntos seguidos o más. Uno o dos sueltos se quedan (no
+    /// se corta por un par de rayos) y los descartados de las puntas se quitan.
+    static func pieces(of chain: Chain, keep: [Bool]) -> [Chain] {
+        var pieces: [Chain] = []
+        var current = Chain(), dropped = Chain()
+        for i in chain.bins.indices {
+            if keep[i] {
+                if !current.bins.isEmpty {
+                    current.bins += dropped.bins
+                    current.points += dropped.points
+                }
+                dropped = Chain()
+                current.bins.append(chain.bins[i])
+                current.points.append(chain.points[i])
+            } else {
+                dropped.bins.append(chain.bins[i])
+                dropped.points.append(chain.points[i])
+                if dropped.bins.count >= 3, !current.bins.isEmpty {
+                    pieces.append(current)
+                    current = Chain()
                 }
             }
-            openIndices = nextOpen
         }
-        let minPoints = max(4, n / 240)
-        return chains.map(\.points).filter { $0.count >= minPoints }
+        if !current.bins.isEmpty { pieces.append(current) }
+        return pieces
+    }
+
+    /// Media móvil con pesos en triángulo, `radius` puntos a cada lado. Circular: el último punto es
+    /// vecino del primero; si no, en las puntas, con los que haya.
+    static func smooth(_ values: [Double], radius: Int, circular: Bool) -> [Double] {
+        let n = values.count
+        guard radius > 0, n > 2 else { return values }
+        return (0..<n).map { i in
+            var sum = 0.0, weights = 0.0
+            for k in -radius...radius {
+                var j = i + k
+                if circular {
+                    j = ((j % n) + n) % n
+                } else if j < 0 || j >= n {
+                    continue
+                }
+                let w = Double(radius + 1 - abs(k))
+                sum += values[j] * w
+                weights += w
+            }
+            return sum / weights
+        }
     }
 }

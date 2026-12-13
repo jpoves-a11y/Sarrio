@@ -35,7 +35,10 @@ struct PeakFinderView: View {
                                 if dragStart == nil { dragStart = (model.heading, model.pitch) }
                                 if let dragStart { model.adjust(from: dragStart, translation: value.translation) }
                             }
-                            .onEnded { _ in dragStart = nil })
+                            .onEnded { _ in
+                                dragStart = nil
+                                model.endAdjust()
+                            })
                         .simultaneousGesture(MagnifyGesture()
                             .onChanged { value in
                                 if zoomStart == nil { zoomStart = model.zoom }
@@ -172,6 +175,8 @@ struct PeakFinderView: View {
         .sensoryFeedback(.selection, trigger: model.calibration)
         .sensoryFeedback(.selection, trigger: model.zoom) { old, new in abs(old - new) > 0.4 }
         .sensoryFeedback(.success, trigger: model.autoState) { _, new in new == .locked }
+        // Al llegar al tope del ajuste, un toque seco
+        .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.8), trigger: model.pinned) { _, new in new }
     }
 
     private func zoomText(_ zoom: Double) -> String {
@@ -181,7 +186,8 @@ struct PeakFinderView: View {
     private func status(_ model: PeakFinderModel) -> String {
         switch model.calibration {
         case .manual:
-            return "Arrastra para encajar las crestas"
+            // El tope: lo que se desvía la brújula ahora
+            return "Arrastra para encajar las crestas (±\(Int(model.headingLimit))°)"
         case .automatic:
             switch model.autoState {
             case .searching: return "Buscando la línea de las montañas"
@@ -260,8 +266,9 @@ private struct ARCameraView: UIViewRepresentable {
 // MARK: - Crestas y nombres
 
 /// Lo que se pinta sobre la cámara (`PeakFinderModel.frame`, que cambia en cada refresco): las
-/// crestas, más marcadas cuanto más cerca; la línea de las montañas que encuentra la calibración
-/// automática; y los nombres de los picos con su línea hasta la cima.
+/// crestas de delante, finas y más marcadas cuanto más cerca; encima, el horizonte, una sola línea
+/// continua y clara; la línea que ve la cámara cuando la calibración automática encaja; y los nombres
+/// de los picos con su línea hasta la cima.
 private struct PeakFinderOverlay: View {
     let model: PeakFinderModel
 
@@ -283,16 +290,22 @@ private struct PeakFinderOverlay: View {
     }
 
     nonisolated private static func draw(_ frame: PeakFinderFrame, in context: inout GraphicsContext) {
+        // Las crestas de delante (vienen de lejos a cerca): lejos, finas y tenues; cerca, algo más
         for ridge in frame.ridges {
-            // Profundidad: lejos, finas y tenues; cerca, más gruesas y claras
-            let width = 0.7 + 1.5 * ridge.nearness
-            let style = StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
-            context.stroke(ridge.path, with: .color(.black.opacity(0.22 + 0.15 * ridge.nearness)),
-                           style: StrokeStyle(lineWidth: width + 1.4, lineCap: .round, lineJoin: .round))
-            context.stroke(ridge.path, with: .color(.white.opacity(0.32 + 0.58 * ridge.nearness)), style: style)
+            let width = 0.8 + 0.5 * ridge.nearness
+            context.stroke(ridge.path, with: .color(.black.opacity(0.14 + 0.1 * ridge.nearness)),
+                           style: StrokeStyle(lineWidth: width + 1.2, lineCap: .round, lineJoin: .round))
+            context.stroke(ridge.path, with: .color(.white.opacity(0.3 + 0.4 * ridge.nearness)),
+                           style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
         }
+        // El horizonte, la línea de arriba, encima de todas
+        if let skyline = frame.skyline {
+            context.stroke(skyline, with: .color(.black.opacity(0.28)), style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
+            context.stroke(skyline, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+        }
+        // Lo que ve la cámara cuando encaja: un hilo fino del color de acento
         if let detected = frame.detected {
-            context.stroke(detected, with: .color(Theme.Colors.accent.opacity(0.75)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round, dash: [2, 5]))
+            context.stroke(detected, with: .color(Theme.Colors.accent.opacity(0.6)), style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
         }
         for label in frame.labels {
             // Línea fina desde el nombre hasta la cima, y un punto en la cima
