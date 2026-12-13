@@ -5,6 +5,11 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 APPLE_BUNDLE_ID = "com.poves.sarrio"
+PUBLIC_API_URL = "https://sarrio.runna-io-api.workers.dev"
+
+# Polar: mantiene su webhook y avisa de los entrenos que la app no ha podido subir
+[triggers]
+crons = ["*/2 * * * *"]
 
 # Secretos (no van aquí): usa `wrangler secret put <NOMBRE>` en producción
 # y backend/.dev.vars en local. Ver .dev.vars.example.

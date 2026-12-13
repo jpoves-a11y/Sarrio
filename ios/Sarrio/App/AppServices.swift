@@ -77,6 +77,24 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     // MARK: Notificaciones push
 
+    /// Silenciosa (`content-available`): el servidor avisa de un entreno nuevo en Polar y la app lo
+    /// sube en segundo plano (iOS da unos 30 s), con su notificación al terminar.
+    /// Con completionHandler y no `async`, por lo mismo que las de abajo.
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        guard userInfo["sync"] as? String == "polar", KeychainStore.sessionToken != nil else {
+            completionHandler(.noData)
+            return
+        }
+        Task { @MainActor in
+            let added = await AppServices.shared.library.syncPolar()
+            completionHandler(added > 0 ? .newData : .noData)
+        }
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
         Task { @MainActor in await Push.register(token: token) }
@@ -117,6 +135,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 if open == "video" {
                     // El vídeo 3D: se abre su pantalla (sigue al volver a la app)
                     AppServices.shared.videoExports.expand()
+                } else if open == "summits" || open == "polar" {
+                    // Una salida subida sola, o una de Polar por subir (al abrir la app se sincroniza)
+                    AppServices.shared.deepLinks.tab = .summits
                 } else {
                     AppServices.shared.deepLinks.tab = .friends
                     if open == "friends" { AppServices.shared.deepLinks.showFriends = true }

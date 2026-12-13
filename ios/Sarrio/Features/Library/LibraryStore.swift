@@ -222,10 +222,12 @@ final class LibraryStore {
         }
     }
 
-    func syncPolar() async {
+    /// Devuelve cuántas salidas nuevas ha subido.
+    @discardableResult
+    func syncPolar() async -> Int {
         // Al arrancar aún no se sabe si Polar está conectado (llega con `load()`): se pregunta antes
         if !polarConnected { await refreshProviders() }
-        guard polarConnected, !isSyncingPolar else { return }
+        guard polarConnected, !isSyncingPolar else { return 0 }
         isSyncingPolar = true
         defer { isSyncingPolar = false }
         var outcomes: [ActivitySync.Outcome] = []
@@ -247,12 +249,19 @@ final class LibraryStore {
             }
         }
         await load()
+        // Sin la app delante (la despertó el aviso de Polar o una tarea de fondo): una notificación
+        let added = outcomes.filter(\.isNew).count
+        guard UIApplication.shared.applicationState == .active else {
+            OutingNotifier.post(outcomes)
+            return added
+        }
         // Como al importar un archivo: la ficha de la salida nueva. Con cumbres ya salta la celebración;
         // sin ellas, la ficha de la más reciente
-        if UIApplication.shared.applicationState == .active, !outcomes.contains(where: Self.celebrated),
+        if !outcomes.contains(where: Self.celebrated),
            let latest = outcomes.filter({ $0.isNew }).max(by: { $0.activity.startAt < $1.activity.startAt }) {
             lastImport = latest
         }
+        return added
     }
 
     func disconnectPolar() async {

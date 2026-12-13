@@ -17,9 +17,11 @@ export type Pusher = {
   toUser(userId: string, message: PushMessage): void;
   /** A mis amigos (por ejemplo, «Ana ha subido el Aneto»). */
   toFriends(userId: string, message: (actorName: string) => PushMessage): void;
+  /** Silenciosa: despierta la app en segundo plano para que haga algo (traer un entreno de Polar). */
+  wake(userId: string, data: Record<string, string>): void;
 };
 
-export const noPush: Pusher = { toUser() {}, toFriends() {} };
+export const noPush: Pusher = { toUser() {}, toFriends() {}, wake() {} };
 
 export function createPusher(env: Env, db: Db, fetchImpl: typeof fetch, waitUntil: (p: Promise<unknown>) => void): Pusher {
   if (!env.APNS_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID) return noPush;
@@ -38,6 +40,9 @@ export function createPusher(env: Env, db: Db, fetchImpl: typeof fetch, waitUnti
           await Promise.all(friends.map((f) => sendToUser(env, db, fetchImpl, f, message)));
         })().catch((e) => console.error("push", e)),
       );
+    },
+    wake(userId, data) {
+      waitUntil(wakeUser(env, db, fetchImpl, userId, data).catch((e) => console.error("push", e)));
     },
   };
 }
@@ -65,11 +70,33 @@ export async function sendToUser(env: Env, db: Db, fetchImpl: typeof fetch, user
   const tokens = await db.select().from(devices).where(eq(devices.userId, userId));
   if (!tokens.length) return [];
   const { total } = await badgeCount(db, userId);
-  const jwt = await providerToken(env);
   const payload = JSON.stringify({
     aps: { alert: { title: message.title, body: message.body }, badge: total, sound: "default" },
     ...message.data,
   });
+  return deliver(env, db, fetchImpl, tokens, payload, "alert");
+}
+
+/**
+ * Notificación silenciosa (`content-available`): iOS despierta la app en segundo plano unos 30 s.
+ * Apple pide prioridad 5 y tipo `background`; no la entrega si el usuario cerró la app del todo.
+ */
+export async function wakeUser(env: Env, db: Db, fetchImpl: typeof fetch, userId: string, data: Record<string, string>) {
+  if (!env.APNS_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID) return [];
+  const tokens = await db.select().from(devices).where(eq(devices.userId, userId));
+  if (!tokens.length) return [];
+  return deliver(env, db, fetchImpl, tokens, JSON.stringify({ aps: { "content-available": 1 }, ...data }), "background");
+}
+
+async function deliver(
+  env: Env,
+  db: Db,
+  fetchImpl: typeof fetch,
+  tokens: (typeof devices.$inferSelect)[],
+  payload: string,
+  type: "alert" | "background",
+) {
+  const jwt = await providerToken(env);
   const dead: string[] = [];
   const results = await Promise.all(
     tokens.map(async (d) => {
@@ -79,8 +106,8 @@ export async function sendToUser(env: Env, db: Db, fetchImpl: typeof fetch, user
         headers: {
           authorization: `bearer ${jwt}`,
           "apns-topic": env.APPLE_BUNDLE_ID,
-          "apns-push-type": "alert",
-          "apns-priority": "10",
+          "apns-push-type": type,
+          "apns-priority": type === "alert" ? "10" : "5",
           "content-type": "application/json",
         },
         body: payload,
