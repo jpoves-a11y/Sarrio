@@ -33,7 +33,10 @@ struct ActivityReplayView: View {
     @State private var progress = ReplayProgress()
     @State private var playToken = 0
     @State private var weather = ReplayWeather()
+    /// Los picos de alrededor, con nombre (de la base de picos de la app).
+    @State private var surroundings: [Peak] = []
     @Environment(VideoExportCenter.self) private var videoExports
+    @Environment(\.peakPackStore) private var peakPackStore
 
     init(activityId: String, segments: [[TrackPoint]], summits: [PeakRef], start: Date? = nil, end: Date? = nil,
          height: CGFloat? = 380, onExpand: (() -> Void)? = nil) {
@@ -53,7 +56,7 @@ struct ActivityReplayView: View {
                 // A pantalla completa el mapa llega a los bordes, pero los datos quedan dentro de la
                 // zona segura (bajo la isla o la muesca y sobre el indicador de inicio)
                 ReplayMapRepresentable(
-                    plan: plan, summits: summits, start: start, end: end, weather: weather,
+                    plan: plan, summits: summits, start: start, end: end, weather: weather, surroundings: surroundings,
                     playToken: playToken, reduceMotion: reduceMotion, progress: progress
                 )
                 .ignoresSafeArea(edges: height == nil ? .all : [])
@@ -72,6 +75,10 @@ struct ActivityReplayView: View {
             guard let plan, let start else { return }
             weather = await ReplayWeatherLoader.load(activityId: activityId, center: plan.center.coordinate, start: start, end: end ?? start)
         }
+        .task(id: activityId) {
+            guard let plan else { return }
+            surroundings = await peakPackStore.surroundings(of: plan.points, excluding: summits.map { GeoPoint(lat: $0.lat, lon: $0.lon) })
+        }
         .accessibilityLabel("Animación de la ruta en 3D")
     }
 
@@ -79,6 +86,7 @@ struct ActivityReplayView: View {
         let top = summits.max { ($0.ele ?? 0) < ($1.ele ?? 0) }
         return ReplayVideoRenderer.Job(
             activityId: activityId, plan: plan, summits: summits, start: start, end: end, weather: weather,
+            surroundings: surroundings,
             title: top?.displayName ?? "tu ruta",
             screenSize: UIScreen.main.bounds.size, screenScale: UIScreen.main.scale
         )
@@ -96,6 +104,7 @@ private struct ReplayMapRepresentable: UIViewRepresentable {
     let start: Date?
     let end: Date?
     let weather: ReplayWeather
+    let surroundings: [Peak]
     let playToken: Int
     let reduceMotion: Bool
     let progress: ReplayProgress
@@ -110,6 +119,7 @@ private struct ReplayMapRepresentable: UIViewRepresentable {
         // En teselas y no en MB: en MB, Mapbox comprime el satélite (ETC1) y pierde nitidez.
         mapView.mapboxMap.setTileCacheBudget(size: .tiles(320))
         context.coordinator.attach(to: mapView)
+        context.coordinator.setSurroundings(surroundings)
         context.coordinator.play(plan: plan, summits: summits, start: start, end: end, reduceMotion: reduceMotion, on: mapView)
         context.coordinator.lastToken = playToken
         return mapView
@@ -117,6 +127,7 @@ private struct ReplayMapRepresentable: UIViewRepresentable {
 
     func updateUIView(_ mapView: MapView, context: Context) {
         context.coordinator.setWeather(weather)
+        context.coordinator.setSurroundings(surroundings)
         if context.coordinator.lastToken != playToken {
             context.coordinator.lastToken = playToken
             context.coordinator.play(plan: plan, summits: summits, start: start, end: end, reduceMotion: reduceMotion, on: mapView)
@@ -143,6 +154,7 @@ private struct ReplayMapRepresentable: UIViewRepresentable {
         private var userTookOver = false
         private var settled = false
         private var weather = ReplayWeather()
+        private var surroundings: [Peak] = []
         private var preloadedKey: String?
         var lastToken = 0
 
@@ -165,6 +177,12 @@ private struct ReplayMapRepresentable: UIViewRepresentable {
             scene?.setWeather(weather)
         }
 
+        func setSurroundings(_ peaks: [Peak]) {
+            guard peaks != surroundings else { return }
+            surroundings = peaks
+            scene?.setSurroundings(peaks)
+        }
+
         /// Reproduce desde el principio: carga el estilo y la ruta, luego todas las vistas (tras la
         /// cortina) y entonces vuela.
         func play(plan: ReplayPlan, summits: [PeakRef], start: Date?, end: Date?, reduceMotion: Bool, on mapView: MapView) {
@@ -174,6 +192,7 @@ private struct ReplayMapRepresentable: UIViewRepresentable {
             scene.start = start
             scene.end = end
             scene.setWeather(weather)
+            scene.setSurroundings(surroundings)
             self.scene = scene
             director = ReplayDirector(timeline: timeline)
             reportedFinish = false
@@ -325,8 +344,9 @@ struct ProgressRing: View {
     }
 }
 
-/// Contadores, perfil de elevación y botones sobre el mapa. Lee el progreso en su propio cuerpo,
-/// así que se redibuja varias veces por segundo sin tocar el mapa.
+/// Lo que va sobre el mapa del vuelo: la marca y las cifras grandes y centradas arriba, el perfil
+/// (coloreado por pendiente, como la ruta) y los botones al acabar. Lee el progreso en su propio
+/// cuerpo, así que se redibuja varias veces por segundo sin tocar el mapa.
 private struct ReplayChrome: View {
     let plan: ReplayPlan
     var progress: ReplayProgress
@@ -336,34 +356,25 @@ private struct ReplayChrome: View {
     var onVideo: (() -> Void)?
 
     var body: some View {
-        let distance = plan.length * progress.fraction
         VStack(spacing: 0) {
-            HStack(alignment: .top) {
-                HStack(spacing: Theme.Spacing.m) {
-                    counter(value: (distance / 1000).formatted(.number.precision(.fractionLength(1))), unit: "km")
-                    if let ele = plan.elevation(at: distance) {
-                        counter(value: ele.groupedInteger, unit: "m")
-                        counter(value: "+" + plan.elevationGain(upTo: distance).groupedInteger, unit: "m")
+            // La marca centrada, a la altura de la X (a pantalla completa) o del botón de ampliar
+            ZStack {
+                SarrioWatermark(height: 30)
+                if let onExpand {
+                    HStack {
+                        Spacer()
+                        roundButton("arrow.up.left.and.arrow.down.right", action: onExpand)
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
-                .environment(\.colorScheme, .dark)
-                Spacer()
-                if let onExpand {
-                    roundButton("arrow.up.left.and.arrow.down.right", action: onExpand)
-                }
             }
-            // La marca en su propia fila, a la derecha: a pantalla completa la X ocupa la esquina
-            HStack {
-                Spacer()
-                SarrioWatermark(height: 34)
-            }
-            .padding(.top, Theme.Spacing.s)
+            .frame(height: 36)
+            ReplayStatsRow(plan: plan, fraction: progress.fraction)
+                .padding(.top, Theme.Spacing.s)
             Spacer()
             if plan.elevations.contains(where: { $0 != nil }) {
                 // Solo la línea, sin fondo ni marco: gruesa y con sombra para leerse sobre el mapa
-                ElevationProfileView(plan: plan, fraction: progress.fraction, baseColor: .white.opacity(0.55), filled: false, lineWidth: 3)
+                ElevationProfileView(plan: plan, fraction: progress.fraction, baseColor: .white.opacity(0.55), filled: false,
+                                     lineWidth: 3, slopeColored: true)
                     .frame(height: 58)
                     .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
             }
@@ -398,16 +409,15 @@ private struct ReplayChrome: View {
             .padding(.top, Theme.Spacing.s)
         }
         .padding(Theme.Spacing.m)
+        // Una sombra muy suave arriba: las cifras se leen igual sobre nieve o roca clara
+        .background(alignment: .top) {
+            LinearGradient(colors: [.black.opacity(0.38), .black.opacity(0.12), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 210)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+        }
         .animation(Theme.Motion.spring, value: progress.isFinished)
         .opacity(progress.loading == nil ? 1 : 0)
-    }
-
-    private func counter(value: String, unit: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 2) {
-            Text(value).font(.sarrio(17, .bold).monospacedDigit()).foregroundStyle(.white)
-                .contentTransition(.numericText())
-            Text(unit).font(.sarrio(11, .semibold)).foregroundStyle(.white.opacity(0.7))
-        }
     }
 
     private func roundButton(_ icon: String, action: @escaping () -> Void) -> some View {
@@ -417,6 +427,52 @@ private struct ReplayChrome: View {
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
                 .environment(\.colorScheme, .dark)
         }
+    }
+}
+
+/// Las cifras del vuelo, grandes y centradas: distancia, altitud y desnivel, cada una con su
+/// etiqueta debajo, sin caja (con sombra para leerse sobre el mapa). Las mismas en el vídeo.
+struct ReplayStatsRow: View {
+    let plan: ReplayPlan
+    let fraction: Double
+
+    /// El texto de las cifras tras `fraction` de la ruta (`key`: si no cambia, no hace falta repintar).
+    static func values(plan: ReplayPlan, fraction: Double) -> (km: String, ele: String?, gain: String?, key: String) {
+        let distance = plan.length * min(1, max(0, fraction))
+        let km = (distance / 1000).formatted(.number.precision(.fractionLength(1)))
+        let ele = plan.elevation(at: distance).map { $0.groupedInteger }
+        let gain = ele == nil ? nil : "+" + plan.elevationGain(upTo: distance).groupedInteger
+        return (km, ele, gain, "\(km)|\(ele ?? "")|\(gain ?? "")")
+    }
+
+    var body: some View {
+        let text = Self.values(plan: plan, fraction: fraction)
+        HStack(alignment: .top, spacing: 18) {
+            stat(text.km, "KM")
+            if let ele = text.ele, let gain = text.gain {
+                stat(ele, "ALTITUD")
+                stat(gain, "DESNIVEL")
+            }
+        }
+        .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+        .shadow(color: .black.opacity(0.25), radius: 10)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 1) {
+            Text(value)
+                .font(.sarrio(30, .bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .contentTransition(.numericText())
+            Text(label)
+                .font(.sarrio(10, .semibold))
+                .tracking(1.4)
+                .foregroundStyle(.white.opacity(0.8))
+        }
+        .frame(minWidth: 82)
     }
 }
 

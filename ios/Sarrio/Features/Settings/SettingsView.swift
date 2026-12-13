@@ -4,7 +4,7 @@ import UserNotifications
 
 struct SettingsView: View {
     @AppStorage("appearance") private var appearance: Appearance = .system
-    @AppStorage("map.trees3D") private var trees3D = false
+    @AppStorage(MapLook.key) private var mapLook: MapLook = .satellite
     @Environment(SessionStore.self) private var session
     @Environment(LibraryStore.self) private var library
     @State private var confirmDelete = false
@@ -56,13 +56,17 @@ struct SettingsView: View {
                 .pickerStyle(.menu)
             }
             Section {
-                Toggle(isOn: $trees3D) {
-                    Label("Árboles 3D (experimental)", systemImage: "tree")
+                NavigationLink { MapSettingsView() } label: {
+                    HStack {
+                        Label("Ajustes del mapa", systemImage: "map")
+                        Spacer()
+                        Text(mapLook.title).font(.sarrio(15)).foregroundStyle(Theme.Colors.textSecondary)
+                    }
                 }
             } header: {
                 Text("Mapas")
             } footer: {
-                Text("Bosques en 3D sobre el satélite en el replay, el vídeo y los mapas de las cumbres. Mapbox no tiene árboles en todas partes: compáralo y dinos qué te parece.")
+                Text("Satélite, topográfico o relieve, curvas de nivel y senderos, y árboles 3D.")
             }
             Section("Privacidad") {
                 NavigationLink { PrivacyZonesView() } label: { Label("Zonas privadas", systemImage: "eye.slash") }

@@ -35,17 +35,10 @@ struct ActivityAnalysisSection: View {
     }
 }
 
-/// Colores de pendiente: de suave a muy dura (los mismos del perfil coloreado).
+/// Colores de pendiente: de suave a muy dura (los mismos del perfil coloreado y de la ruta en el
+/// mapa 3D; ver `SlopeClass`).
 enum SlopeColor {
-    static func color(forGrade g: Double) -> Color {
-        switch abs(g) {
-        case ..<5: Color(red: 0.55, green: 0.75, blue: 0.45)
-        case ..<10: Color(red: 0.85, green: 0.78, blue: 0.30)
-        case ..<20: Color(red: 0.95, green: 0.58, blue: 0.20)
-        case ..<30: Color(red: 0.90, green: 0.33, blue: 0.16)
-        default: Color(red: 0.70, green: 0.12, blue: 0.14)
-        }
-    }
+    static func color(forGrade g: Double) -> Color { SlopeClass(grade: g).color }
 }
 
 private struct SlopeBars: View {

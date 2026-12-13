@@ -37,6 +37,8 @@ final class ReplayScene {
     private var hikerAlpha: CGFloat = 0
     private var hikerAlphaTarget: CGFloat = 0
     private var summitsShown = 0
+    /// Los picos de alrededor, con su nombre (llegan cuando se han leído de la base de picos).
+    private var surroundings: [Peak] = []
 
     /// Cuándo se hizo la actividad (luz del sol y tiempo).
     var start: Date?
@@ -76,60 +78,8 @@ final class ReplayScene {
 
     /// Exageración del relieve en los mapas cercanos: casi la real, para que cada pico tenga su forma
     /// (antes ×1,3, que afilaba las cumbres). El globo, que se ve de lejos, exagera más.
+    /// El mapa base y lo que lleva encima (sombreado, curvas, picos del entorno) están en `MapLook`.
     static let terrainExaggeration = 1.1
-    /// Ajustes → «Árboles 3D (experimental)»: estilo Standard (con árboles 3D) y el satélite debajo.
-    static let trees3DKey = "map.trees3D"
-    static var trees3D: Bool { UserDefaults.standard.bool(forKey: trees3DKey) }
-    /// El estilo de los mapas 3D de montaña.
-    static var mapStyle: StyleURI { trees3D ? .standard : .standardSatellite }
-    private static let satelliteSource = "sarrio-satellite"
-    private static let satelliteLayer = "sarrio-satellite"
-    private static let hillshadeSource = "sarrio-hillshade-dem"
-    private static let hillshadeLayer = "sarrio-hillshade"
-
-    /// Lo que hace más realista cualquier mapa 3D de montaña, con el estilo ya cargado:
-    /// - con árboles 3D: los árboles y edificios de Standard, sin carreteras, y el satélite debajo;
-    /// - un sombreado de relieve sutil sobre el satélite (marca crestas y canales);
-    /// - una atmósfera que difumina las montañas lejanas hacia el horizonte (profundidad aérea).
-    static func addRealism(to map: StyleManager) {
-        if trees3D {
-            for (key, value) in ["show3dObjects": true, "show3dTrees": true, "show3dBuildings": true, "show3dLandmarks": false,
-                                 "showRoadsAndTransit": false, "showPedestrianRoads": false] as [String: Any] {
-                try? map.setStyleImportConfigProperty(for: "basemap", config: key, value: value)
-            }
-            if !map.sourceExists(withId: satelliteSource) {
-                var satellite = RasterSource(id: satelliteSource)
-                satellite.url = "mapbox://mapbox.satellite"
-                satellite.tileSize = 512
-                try? map.addSource(satellite)
-            }
-            if !map.layerExists(withId: satelliteLayer) {
-                // Encima del suelo de Standard y debajo de los árboles y edificios 3D
-                var layer = RasterLayer(id: satelliteLayer, source: satelliteSource)
-                layer.slot = .bottom
-                try? map.addLayer(layer)
-            }
-        }
-        if !map.sourceExists(withId: hillshadeSource) {
-            var dem = RasterDemSource(id: hillshadeSource)
-            dem.url = "mapbox://mapbox.mapbox-terrain-dem-v1"
-            dem.tileSize = 512
-            try? map.addSource(dem)
-        }
-        if !map.layerExists(withId: hillshadeLayer) {
-            var shade = HillshadeLayer(id: hillshadeLayer, source: hillshadeSource)
-            shade.slot = .bottom
-            shade.hillshadeShadowColor = .constant(StyleColor(UIColor(red: 0.05, green: 0.08, blue: 0.16, alpha: 0.26)))
-            shade.hillshadeHighlightColor = .constant(StyleColor(UIColor(white: 1, alpha: 0.06)))
-            shade.hillshadeAccentColor = .constant(StyleColor(UIColor(red: 0.05, green: 0.08, blue: 0.16, alpha: 0.18)))
-            shade.hillshadeExaggeration = .constant(0.45)
-            shade.hillshadeIlluminationAnchor = .constant(.map)
-            try? map.addLayer(shade)
-        }
-        // Profundidad aérea: las cumbres lejanas se aclaran hacia el horizonte, sin tapar las cercanas
-        try? map.setAtmosphereProperty("range", value: [1.5, 14])
-        try? map.setAtmosphereProperty("horizon-blend", value: 0.08)
-    }
 
     /// Carga el estilo 3D de montaña con relieve y pone la ruta encima. `isReady` al terminar.
     func install(on mapView: MapView) {
@@ -148,7 +98,7 @@ final class ReplayScene {
         mapView.bringSubviewToFront(wetGlass)
 
         lightPreset = sunPreset(atFraction: 0) ?? "day"
-        let style = Self.mapStyle
+        let style = MapLook.current.styleURI
         if mapView.mapboxMap.styleURI == style && mapView.mapboxMap.isStyleLoaded {
             addRoute(to: mapView)
             return
@@ -177,21 +127,14 @@ final class ReplayScene {
     private func addRoute(to mapView: MapView) {
         let map = mapView.mapboxMap!
         map.styleTransition = TransitionOptions(duration: 2.5, delay: 0)
-        let config: [String: Any] = [
-            "lightPreset": lightPreset,
-            "showPointOfInterestLabels": false,
-            "showTransitLabels": false,
-            "showRoadLabels": false,
-        ]
-        for (key, value) in config { try? map.setStyleImportConfigProperty(for: "basemap", config: key, value: value) }
         for layer in [Self.startLayer, Self.lineLayer, Self.casingLayer, Self.ghostLayer] where map.layerExists(withId: layer) {
             try? map.removeLayer(withId: layer)
         }
         for source in [Self.routeSource, Self.startSource] where map.sourceExists(withId: source) {
             try? map.removeSource(withId: source)
         }
-        Self.addTerrain(to: map)
-        Self.addRealism(to: map)
+        // El mapa elegido en Ajustes, con su relieve, sombreado y (si se quiere) curvas y senderos
+        MapDecor.prepare(map, lightPreset: lightPreset)
 
         let coordinates = plan.points.map(\.coordinate)
         var route = GeoJSONSource(id: Self.routeSource)
@@ -218,8 +161,13 @@ final class ReplayScene {
         casing.lineEmissiveStrength = .constant(1)
         try? map.addLayer(casing)
 
+        // Lo recorrido, con el color de la pendiente de cada tramo (sin altitudes, el de acento)
         var line = LineLayer(id: Self.lineLayer, source: Self.routeSource)
-        line.lineColor = .constant(StyleColor(color))
+        if let gradient = MapDecor.slopeGradient(plan.slopeStops()) {
+            line.lineGradient = .expression(gradient)
+        } else {
+            line.lineColor = .constant(StyleColor(color))
+        }
         line.lineWidth = .constant(4.5)
         line.lineCap = .constant(.round)
         line.lineJoin = .constant(.round)
@@ -255,6 +203,8 @@ final class ReplayScene {
             mapView.viewAnnotations.add(view.annotation(at: CLLocationCoordinate2D(latitude: peak.lat, longitude: peak.lon)))
             summitMarkers.append((distance, view))
         }
+
+        if !surroundings.isEmpty { MapDecor.setSurroundingPeaks(surroundings, on: map) }
 
         isReady = true
         // Otra vez el tiempo (ya con el mapa listo: la lluvia y la nieve 3D necesitan el estilo)
@@ -340,6 +290,16 @@ final class ReplayScene {
     func setHikerAlpha(_ alpha: CGFloat, animated: Bool) {
         hikerAlphaTarget = alpha
         if !animated { hikerAlpha = alpha; hiker.alpha = alpha }
+    }
+
+    // MARK: Picos del entorno
+
+    /// Nombra los picos de alrededor (se puede llamar antes o después de cargar el mapa).
+    func setSurroundings(_ peaks: [Peak]) {
+        guard peaks != surroundings else { return }
+        surroundings = peaks
+        guard isReady, let map = mapView?.mapboxMap else { return }
+        MapDecor.setSurroundingPeaks(peaks, on: map)
     }
 
     // MARK: Sol y tiempo

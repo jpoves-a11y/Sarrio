@@ -43,8 +43,11 @@ final class MapPrefetcher {
         defaults.set(Date().timeIntervalSince1970, forKey: Self.lastRunKey)
         defaults.set(ids, forKey: Self.lastPeaksKey)
 
+        // El satélite (el globo) y el mapa elegido en Ajustes del mapa, si es otro
         if let packOptions = StylePackLoadOptions(glyphsRasterizationMode: .ideographsRasterizedLocally, metadata: ["sarrio": "style"], acceptExpired: true) {
-            cancelables.append(offline.loadStylePack(for: .standardSatellite, loadOptions: packOptions) { _ in })
+            for style in Set([StyleURI.standardSatellite.rawValue, MapLook.current.styleURI.rawValue]).compactMap(StyleURI.init(rawValue:)) {
+                cancelables.append(offline.loadStylePack(for: style, loadOptions: packOptions) { _ in })
+            }
         }
 
         // El globo entero a poca resolución
@@ -55,18 +58,27 @@ final class MapPrefetcher {
         ]])
         load(region: "sarrio-world", area: world, zoom: 0...4)
 
-        // Alrededor de cada cumbre: satélite y relieve
+        // Alrededor de cada cumbre: el mapa elegido y el relieve
         for peak in peaks.prefix(Self.maxPeaks) {
-            load(region: "sarrio-peak-\(peak.id)", area: Self.square(around: peak.coordinate, meters: 3_000), zoom: 10...14)
+            load(region: "sarrio-peak-\(peak.id)", area: Self.square(around: peak.coordinate, meters: 3_000), zoom: 10...14,
+                 style: MapLook.current.styleURI, tilesets: Self.lookTilesets)
         }
         running = false
     }
 
-    private func load(region id: String, area: Polygon, zoom: ClosedRange<UInt8>) {
+    /// Además del estilo, el relieve 3D y, con curvas de nivel y senderos, Mapbox Terrain y Streets.
+    private static var lookTilesets: [String] {
+        var tilesets = ["mapbox://mapbox.mapbox-terrain-dem-v1"]
+        if MapLook.contours { tilesets += ["mapbox://mapbox.mapbox-terrain-v2", "mapbox://mapbox.mapbox-streets-v8"] }
+        return tilesets
+    }
+
+    private func load(region id: String, area: Polygon, zoom: ClosedRange<UInt8>, style: StyleURI = .standardSatellite,
+                      tilesets: [String] = ["mapbox://mapbox.mapbox-terrain-dem-v1"]) {
         let descriptor = offline.createTilesetDescriptor(for: TilesetDescriptorOptions(
-            styleURI: .standardSatellite,
+            styleURI: style,
             zoomRange: zoom,
-            tilesets: ["mapbox://mapbox.mapbox-terrain-dem-v1"]
+            tilesets: tilesets
         ))
         guard let options = TileRegionLoadOptions(
             geometry: .polygon(area),
@@ -112,12 +124,12 @@ final class MapPrefetcher {
         return await loadRegions([(far, farOptions), (near, nearOptions)], progress: progress)
     }
 
-    /// Satélite y relieve del estilo de los mapas 3D, a esos zooms.
+    /// El mapa elegido en Ajustes del mapa y el relieve, a esos zooms.
     private func routeDescriptor(zoom: ClosedRange<UInt8>) -> TilesetDescriptor {
         offline.createTilesetDescriptor(for: TilesetDescriptorOptions(
-            styleURI: .standardSatellite,
+            styleURI: MapLook.current.styleURI,
             zoomRange: zoom,
-            tilesets: ["mapbox://mapbox.mapbox-terrain-dem-v1"]
+            tilesets: Self.lookTilesets
         ))
     }
 

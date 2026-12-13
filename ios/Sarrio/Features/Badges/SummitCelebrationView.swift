@@ -79,7 +79,8 @@ struct SummitCelebrationView: View {
                     .frame(maxWidth: .infinity)
             }
             if let top {
-                // El relieve de la cima más alta, girando, con la ruta y las banderillas
+                // El relieve de la cima más alta, girando, con la ruta y las banderillas. Limpio: las
+                // banderas sin rótulo (el nombre y la altitud van en grande debajo)
                 Terrain3DView(
                     center: top.peak.coordinate,
                     distance: 2_600,
@@ -89,6 +90,7 @@ struct SummitCelebrationView: View {
                     interactive: false,
                     holdFlags: true,
                     plantToken: plantToken,
+                    flagLabels: false,
                     onLoad: { fraction in
                         loadProgress = fraction
                         if fraction >= 1, loading { reveal() }

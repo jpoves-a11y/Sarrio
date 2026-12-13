@@ -20,8 +20,6 @@ final class ReplayVideoProgress {
     var fraction: Double = 0
     var stage: Stage = .downloading
     var isLoadingMap: Bool { stage == .downloading || stage == .loading }
-    /// Cuánto ha tardado cada parte (al terminar)
-    var timings: String?
     /// La app ha salido: el mapa no se dibuja en segundo plano, se sigue al volver
     var isPaused = false
     /// Segundos que faltan, en cuanto hay unos cuantos fotogramas hechos
@@ -48,6 +46,8 @@ final class ReplayVideoRenderer {
         let start: Date?
         let end: Date?
         let weather: ReplayWeather
+        /// Los picos de alrededor, con nombre
+        var surroundings: [Peak] = []
         let title: String
         /// Puntos de la pantalla y su escala: el vídeo sale a su resolución nativa
         let screenSize: CGSize
@@ -120,6 +120,7 @@ final class ReplayVideoRenderer {
         mapView.mapboxMap.setTileCacheBudget(size: .tiles(320))
         loadState.attach(to: mapView)
         scene.setWeather(job.weather)
+        scene.setSurroundings(job.surroundings)
         scene.install(on: mapView)
         scene.setCamera(timeline.overviewCamera)
     }
@@ -177,8 +178,6 @@ final class ReplayVideoRenderer {
         defer {
             if finishedOK {
                 let end = CACurrentMediaTime()
-                let text = "Hecho en \(Self.clock(end - started0)) · mapa \(Self.clock(preloaded - started0)) · fotogramas \(Self.clock(end - preloaded))"
-                progress.timings = text
                 Self.log.info("Vídeo: descarga \(downloaded - started0, format: .fixed(precision: 1)) s, carga \(preloaded - downloaded, format: .fixed(precision: 1)) s, fotogramas y unión \(end - preloaded, format: .fixed(precision: 1)) s, mapa completo: \(mapComplete)")
             }
         }
@@ -354,12 +353,6 @@ final class ReplayVideoRenderer {
         return complete
     }
 
-    /// «1:05», «0:42».
-    private static func clock(_ seconds: Double) -> String {
-        let s = Int(seconds.rounded())
-        return String(format: "%d:%02d", s / 60, s % 60)
-    }
-
     // MARK: Pausa al salir de la app
 
     /// Avisa a la Live Activity en cuanto la app va a salir (luego ya no puede).
@@ -450,11 +443,13 @@ final class ReplayVideoRenderer {
         _ = mapView.drawHierarchy(in: rect, afterScreenUpdates: forcingUpdate)
         guard !Self.isBlank(context) else { return false }
         if let fixed = overlay.fixed { UIImage(cgImage: fixed).draw(in: rect) }
-        drawProfile(fraction: overlay.fraction, in: context)
         if let counters = overlay.counters {
-            // Arriba a la izquierda, como en la maqueta (16 pt del borde, 54 pt de arriba)
+            // Centradas, bajo la marca (la imagen lleva un margen para la sombra)
             let s = layoutScale
-            UIImage(cgImage: counters).draw(in: CGRect(x: 16 * s, y: 54 * s, width: CGFloat(counters.width), height: CGFloat(counters.height)))
+            let size = CGSize(width: CGFloat(counters.width), height: CGFloat(counters.height))
+            UIImage(cgImage: counters).draw(in: CGRect(x: ((rect.width - size.width) / 2).rounded(),
+                                                       y: ((ReplayVideoOverlay.statsTop - ReplayVideoOverlay.statsMargin) * s).rounded(),
+                                                       width: size.width, height: size.height))
         }
         return true
     }
@@ -476,8 +471,8 @@ final class ReplayVideoRenderer {
     private var layoutScale: CGFloat { videoSize.width / Self.layoutWidth }
     private var layoutHeight: CGFloat { (Self.layoutWidth * videoSize.height / videoSize.width).rounded() }
 
-    /// Lo de encima del mapa en este fotograma. La marca y el crédito no cambian (se pintan una vez);
-    /// las cifras son una cajita que se rehace solo cuando cambia su texto; el perfil se dibuja directo.
+    /// Lo de encima del mapa en este fotograma. La marca, la sombra de arriba y el crédito no cambian
+    /// (se pintan una vez); las cifras se rehacen solo cuando cambia su texto.
     private func overlayImage(for frame: ReplayFrame) -> OverlayLayers {
         let fraction = min(1, max(0, frame.run / max(1, timeline.plan.length)))
         if staticLayer == nil {
@@ -488,7 +483,7 @@ final class ReplayVideoRenderer {
             renderer.isOpaque = false
             staticLayer = renderer.cgImage
         }
-        let text = ReplayVideoOverlay.counterText(plan: timeline.plan, fraction: fraction)
+        let text = ReplayStatsRow.values(plan: timeline.plan, fraction: fraction)
         if overlayCache?.key != text.key {
             let renderer = ImageRenderer(content: ReplayVideoOverlay(plan: timeline.plan, fraction: fraction, weatherMark: nil, part: .counters)
                 .environment(\.colorScheme, .dark))
@@ -505,55 +500,6 @@ final class ReplayVideoRenderer {
         var fraction: Double
     }
 
-    /// El perfil de altitud (la línea entera en blanco, lo recorrido en acento y el punto), con Core
-    /// Graphics: lo mismo que `ElevationProfileView` sobre el mapa, sin pasar por SwiftUI cada fotograma.
-    private func drawProfile(fraction: Double, in context: CGContext) {
-        guard timeline.plan.elevations.contains(where: { $0 != nil }) else { return }
-        let values = profileValues
-        guard let lo = values.min(), let hi = values.max(), hi > lo else { return }
-        let s = layoutScale
-        // Como en la maqueta: 64 pt de alto, sobre el crédito (14 + 6) y el margen de abajo (26)
-        let rect = CGRect(x: 16 * s, y: (layoutHeight - 46 - 64) * s, width: (Self.layoutWidth - 32) * s, height: 64 * s)
-        let samples = ElevationProfileView.samples
-        func point(_ i: Int) -> CGPoint {
-            CGPoint(x: rect.minX + rect.width * CGFloat(i) / CGFloat(samples),
-                    y: rect.maxY - 4 * s - (rect.height - 10 * s) * CGFloat((values[i] - lo) / (hi - lo)))
-        }
-        context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: -1 * s), blur: 3 * s, color: UIColor.black.withAlphaComponent(0.55).cgColor)
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
-        let full = CGMutablePath()
-        full.move(to: point(0))
-        for i in 1...samples { full.addLine(to: point(i)) }
-        context.addPath(full)
-        context.setStrokeColor(UIColor.white.withAlphaComponent(0.55).cgColor)
-        context.setLineWidth(3 * 0.75 * s)
-        context.strokePath()
-
-        let done = max(1, Int((Double(samples) * fraction).rounded()))
-        let walked = CGMutablePath()
-        walked.move(to: point(0))
-        for i in 1...done { walked.addLine(to: point(i)) }
-        context.addPath(walked)
-        context.setStrokeColor(accent.cgColor)
-        context.setLineWidth(3 * s)
-        context.strokePath()
-
-        let m = point(done)
-        let dot = CGRect(x: m.x - 4.5 * s, y: m.y - 4.5 * s, width: 9 * s, height: 9 * s)
-        context.setFillColor(UIColor.white.cgColor)
-        context.fillEllipse(in: dot)
-        context.setShadow(offset: .zero, blur: 0, color: nil)
-        context.setStrokeColor(accent.cgColor)
-        context.setLineWidth(2 * s)
-        context.strokeEllipse(in: dot)
-        context.restoreGState()
-    }
-
-    private lazy var profileValues: [Double] = ElevationProfileView.values(timeline.plan)
-    private let accent = UIColor(named: "AccentColor") ?? .systemOrange
-
     /// La marca oficial de Apple Weather (obligatoria si el vídeo muestra su tiempo), versión clara.
     private static func loadWeatherMark() async -> UIImage? {
         guard let attribution = try? await WeatherService.shared.attribution,
@@ -562,7 +508,8 @@ final class ReplayVideoRenderer {
     }
 }
 
-/// Lo que va encima del mapa en el vídeo: cifras, perfil, marca de Sarrio y crédito del tiempo.
+/// Lo que va encima del mapa en el vídeo, limpio: la marca de Sarrio y las cifras grandes centradas
+/// arriba (como en el vuelo), una sombra muy suave detrás y el crédito del tiempo (obligatorio).
 private struct ReplayVideoOverlay: View {
     enum Part { case fixed, counters }
     let plan: ReplayPlan
@@ -570,42 +517,27 @@ private struct ReplayVideoOverlay: View {
     let weatherMark: UIImage?
     var part: Part = .fixed
 
-    /// El texto de las cifras: si no cambia, la cajita no se vuelve a pintar.
-    static func counterText(plan: ReplayPlan, fraction: Double) -> (km: String, ele: String?, gain: String?, key: String) {
-        let distance = plan.length * fraction
-        let km = (distance / 1000).formatted(.number.precision(.fractionLength(1)))
-        let ele = plan.elevation(at: distance).map { $0.groupedInteger }
-        let gain = ele == nil ? nil : "+" + plan.elevationGain(upTo: distance).groupedInteger
-        return (km, ele, gain, "\(km)|\(ele ?? "")|\(gain ?? "")")
-    }
+    /// Medidas de la maqueta (390 pt de ancho): la marca a 54 pt de arriba (bajo la isla) y las
+    /// cifras debajo; la imagen de las cifras lleva `statsMargin` alrededor para su sombra.
+    static let markTop: CGFloat = 54
+    static let statsTop: CGFloat = markTop + 36 + 8
+    static let statsMargin: CGFloat = 14
 
     var body: some View {
         switch part {
-        case .counters: counters
-        case .fixed: fixed
+        case .counters:
+            ReplayStatsRow(plan: plan, fraction: fraction)
+                .padding(Self.statsMargin)
+                .fixedSize()
+        case .fixed:
+            fixed
         }
-    }
-
-    private var counters: some View {
-        let text = Self.counterText(plan: plan, fraction: fraction)
-        return HStack(spacing: 14) {
-            counter(text.km, "km")
-            if let ele = text.ele, let gain = text.gain {
-                counter(ele, "m")
-                counter(gain, "m")
-            }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
-        .fixedSize()
     }
 
     private var fixed: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top) {
-                Spacer()
-                SarrioWatermark(height: 38)
-            }
+            SarrioWatermark(height: 34)
+                .frame(height: 36)
             Spacer()
             HStack {
                 if let weatherMark {
@@ -619,13 +551,11 @@ private struct ReplayVideoOverlay: View {
             .padding(.bottom, 26)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 54)
-    }
-
-    private func counter(_ value: String, _ unit: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Text(value).font(.sarrio(19, .semibold).monospacedDigit()).foregroundStyle(.white)
-            Text(unit).font(.sarrio(12, .medium)).foregroundStyle(.white.opacity(0.7))
+        .padding(.top, Self.markTop)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(alignment: .top) {
+            LinearGradient(colors: [.black.opacity(0.38), .black.opacity(0.12), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 260)
         }
     }
 }
@@ -715,11 +645,6 @@ struct ReplayVideoScreen: View {
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.hero, style: .continuous))
                     .elevation(.high)
                     .frame(maxHeight: .infinity)
-                if let timings = center.renderer?.progress.timings {
-                    Text(timings)
-                        .font(.sarrio(12, .medium).monospacedDigit())
-                        .foregroundStyle(Theme.Colors.textSecondary)
-                }
                 doneActions(url)
             } else if let errorMessage = center.errorMessage {
                 Spacer()
