@@ -52,7 +52,11 @@ public struct ReplayTimeline: Sendable {
     public let flyIn: Double = 4.2
     /// En el inicio antes de echar a andar.
     public let startHold: Double = 0.8
-    public let finish: Double = 3.4
+    /// Al llegar: la cámara se aleja hasta ver toda la ruta.
+    public let finish: Double
+    /// Lo que dura como mucho la marcha (segundos, a velocidad normal). El vídeo para compartir la
+    /// acorta (unos 30 s en total como mucho); el replay de la app no.
+    public let maxRun: Double
     /// Giro lento alrededor de toda la ruta tras la llegada.
     public let orbit: Double = 14
 
@@ -83,9 +87,11 @@ public struct ReplayTimeline: Sendable {
     private let warpDistances: [Double]
     private let warpWeights: [Double]
 
-    public init(plan: ReplayPlan, speed: Double = 1) {
+    public init(plan: ReplayPlan, speed: Double = 1, maxRun: Double = 32, finish: Double = 3.4) {
         self.plan = plan
         self.speed = speed
+        self.maxRun = max(14, maxRun)
+        self.finish = finish
         // Densidad de tiempo: 1 en general, más alrededor de cada cumbre (una campana de ±σ)
         let sigma = max(60, plan.length * 0.012)
         let top = Self.topSummit(of: plan)
@@ -108,7 +114,7 @@ public struct ReplayTimeline: Sendable {
         }
         // La parada en la cima más alta: un tramo de «tiempo» en el que casi no se avanza
         if let top, let base = weights.last, base > 0 {
-            let run = min(32, max(14, 10 + plan.length / 1000 * 1.6)) * min(2, max(0.4, speed))
+            let run = min(max(14, maxRun), max(14, 10 + plan.length / 1000 * 1.6)) * min(2, max(0.4, speed))
             let f = min(0.25, Self.topSummitDwell / run)
             let dwell = base * f / (1 - f)
             let k = min(samples, max(1, Int((top / max(1, plan.length) * Double(samples)).rounded(.up))))
@@ -118,8 +124,13 @@ public struct ReplayTimeline: Sendable {
         warpWeights = weights
     }
 
-    /// Las rutas largas duran más: 14 s una corta, hasta 32 s.
-    public var run: Double { min(32, max(14, 10 + plan.length / 1000 * 1.6)) * min(2, max(0.4, speed)) }
+    /// Las rutas largas duran más: 14 s una corta, hasta `maxRun` (32 s en el replay).
+    public var run: Double { min(maxRun, max(14, 10 + plan.length / 1000 * 1.6)) * min(2, max(0.4, speed)) }
+
+    /// Los tiempos del vídeo para compartir: unos 30 s como mucho (con la cola del renderer).
+    public static func video(plan: ReplayPlan) -> ReplayTimeline {
+        ReplayTimeline(plan: plan, maxRun: 20, finish: 3.0)
+    }
     public var runStart: Double { introHold + flyIn + startHold }
     public var runEnd: Double { runStart + run }
     public var total: Double { runEnd + finish }

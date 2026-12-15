@@ -35,12 +35,19 @@ final class VideoExportCenter {
         errorMessage = nil
         saved = false
         expanded = true
+        // El mismo vídeo ya hecho (misma salida, mismo mapa y tiempo): al momento
+        if let cached = VideoCache.copy(for: job) {
+            url = cached
+            showWindow()
+            return
+        }
         let renderer = ReplayVideoRenderer(job: job)
         self.renderer = renderer
         showWindow()
         task = Task { [weak self] in
             do {
                 let made = try await renderer.render()
+                VideoCache.store(made, for: job)
                 guard let self else { return }
                 withAnimation(Theme.Motion.spring) { self.url = made }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -130,6 +137,58 @@ final class VideoExportCenter {
 
 /// La ventana del vídeo: por encima de las pantallas de la app (también de las que se presentan).
 final class VideoExportWindow: UIWindow {}
+
+// MARK: - Vídeos ya hechos
+
+/// Los vídeos terminados, por si se vuelve a compartir la misma salida con lo mismo: sale al momento.
+/// Se guardan los 5 últimos en Caches (iOS los puede borrar si necesita sitio). Copiar en el iPhone
+/// (APFS) es instantáneo: no duplica el archivo.
+enum VideoCache {
+    private static let keep = 5
+    private static var directory: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("sarrio-videos", isDirectory: true)
+    }
+
+    /// Lo que hace distinto un vídeo: la salida y su ruta, el aspecto del mapa, el tiempo, los picos,
+    /// la pantalla y la versión de la app (que puede cambiar cómo se pinta).
+    static func key(for job: ReplayVideoRenderer.Job) -> String {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        let parts = [
+            job.activityId, "\(Int(job.plan.length))-\(job.plan.points.count)", MapLook.current.rawValue,
+            MapLook.contours ? "curvas" : "", MapLook.trees3D ? "arboles" : "",
+            job.weather.hasWeather ? "tiempo\(job.weather.hours.count)" : "", "\(job.summits.count)-\(job.surroundings.count)",
+            "\(Int(job.screenSize.width))x\(Int(job.screenSize.height))@\(job.screenScale)", "build\(build)",
+        ]
+        // Un nombre de archivo corto y seguro (FNV-1a)
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in parts.joined(separator: "|").utf8 { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+        return String(hash, radix: 16)
+    }
+
+    /// Una copia del vídeo guardado para enseñarlo (la pantalla del vídeo borra la suya al cerrar), o nil.
+    static func copy(for job: ReplayVideoRenderer.Job) -> URL? {
+        let saved = directory.appendingPathComponent("\(key(for: job)).mp4")
+        guard FileManager.default.fileExists(atPath: saved.path) else { return nil }
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("sarrio-\(UUID().uuidString).mp4")
+        guard (try? FileManager.default.copyItem(at: saved, to: copy)) != nil else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: saved.path)
+        return copy
+    }
+
+    /// Guarda una copia del vídeo recién hecho (y se queda solo con los últimos).
+    static func store(_ url: URL, for job: ReplayVideoRenderer.Job) {
+        let files = FileManager.default
+        try? files.createDirectory(at: directory, withIntermediateDirectories: true)
+        let saved = directory.appendingPathComponent("\(key(for: job)).mp4")
+        try? files.removeItem(at: saved)
+        guard (try? files.copyItem(at: url, to: saved)) != nil else { return }
+        let all = (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        func date(_ file: URL) -> Date {
+            (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        }
+        for old in all.sorted(by: { date($0) > date($1) }).dropFirst(keep) { try? files.removeItem(at: old) }
+    }
+}
 
 /// Lo que se ve en la ventana: la pantalla del vídeo o la tarjeta minimizada.
 private struct VideoExportOverlay: View {

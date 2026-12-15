@@ -1,3 +1,4 @@
+import CoreLocation
 import MapboxMaps
 import SarrioKit
 import SwiftUI
@@ -78,6 +79,15 @@ struct ActivityReplayView: View {
         .task(id: activityId) {
             guard let plan else { return }
             surroundings = await peakPackStore.surroundings(of: plan.points, excluding: summits.map { GeoPoint(lat: $0.lat, lon: $0.lon) })
+        }
+        .task(id: activityId) {
+            // Si te quedas mirando la salida, su mapa para el vídeo se va descargando ya (solo con wifi):
+            // al darle a compartir suele estar y el vídeo empieza enseguida
+            guard let plan else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            let points = plan.points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+            _ = await MapPrefetcher.shared.prefetchRoute(activityId: activityId, points: points, cellular: false) { _ in }
         }
         .accessibilityLabel("Animación de la ruta en 3D")
     }

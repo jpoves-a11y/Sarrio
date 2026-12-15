@@ -58,8 +58,11 @@ final class ReplayScene {
     /// Un mapa sin adornos (solo el logo y la atribución que exige Mapbox) y sin gestos. Sin estilo
     /// inicial (cada mapa carga el suyo enseguida: así no se carga antes el de Mapbox por defecto).
     /// `antialiased`: bordes suavizados (MSAA ×4), para los mapas que se miran de cerca.
-    static func makeMapView(frame: CGRect, antialiased: Bool = false) -> MapView {
-        let mapView = MapView(frame: frame, mapInitOptions: MapInitOptions(styleURI: nil, antialiasingSampleCount: antialiased ? 4 : 1))
+    /// `pixelRatio`: píxeles por punto con los que dibuja Mapbox (el vídeo, justo los suyos); nil, los
+    /// de la pantalla.
+    static func makeMapView(frame: CGRect, antialiased: Bool = false, pixelRatio: CGFloat? = nil) -> MapView {
+        let mapView = MapView(frame: frame, mapInitOptions: MapInitOptions(mapOptions: MapOptions(pixelRatio: pixelRatio), styleURI: nil,
+                                                                          antialiasingSampleCount: antialiased ? 4 : 1))
         mapView.ornaments.options.scaleBar.visibility = .hidden
         mapView.ornaments.options.compass.visibility = .hidden
         setInteractive(false, on: mapView)

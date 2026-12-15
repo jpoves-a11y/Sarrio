@@ -100,9 +100,10 @@ final class MapPrefetcher {
     /// el vídeo 3D no tenga que esperarlos vista a vista:
     /// - lejos: la caja de la ruta con 3 km de margen (zoom 10-14), para las vistas amplias;
     /// - cerca: un pasillo a lo largo de la ruta (zoom 15-16), donde la cámara sigue al montañero.
-    /// La pide el usuario (al compartir), así que vale con datos móviles. Si la zona ya estaba
-    /// guardada, termina enseguida. Devuelve si quedó completa.
-    func prefetchRoute(activityId: String, points: [CLLocationCoordinate2D],
+    /// Al compartir la pide el usuario, así que vale con datos móviles (`cellular`); por adelantado (al
+    /// mirar la salida un rato), solo con wifi. Si la zona ya estaba guardada, termina enseguida.
+    /// Devuelve si quedó completa.
+    func prefetchRoute(activityId: String, points: [CLLocationCoordinate2D], cellular: Bool = true,
                        progress: @escaping @MainActor @Sendable (Double) -> Void) async -> Bool {
         guard points.count >= 2 else { return false }
         remember(route: activityId)
@@ -113,13 +114,13 @@ final class MapPrefetcher {
             descriptors: [routeDescriptor(zoom: 10...14)],
             metadata: ["sarrio": far],
             acceptExpired: true,
-            networkRestriction: .none
+            networkRestriction: cellular ? .none : .disallowExpensive
         ), let nearOptions = TileRegionLoadOptions(
             geometry: .multiPolygon(Self.corridor(along: points)),
             descriptors: [routeDescriptor(zoom: 15...16)],
             metadata: ["sarrio": near],
             acceptExpired: true,
-            networkRestriction: .none
+            networkRestriction: cellular ? .none : .disallowExpensive
         ) else { return false }
         return await loadRegions([(far, farOptions), (near, nearOptions)], progress: progress)
     }

@@ -24,6 +24,8 @@ final class ReplayVideoProgress {
     var isPaused = false
     /// Segundos que faltan, en cuanto hay unos cuantos fotogramas hechos
     var remaining: Double?
+    /// Cuánto ha tardado cada parte (al terminar; se ve manteniendo pulsado el vídeo)
+    var timings: String?
 }
 
 /// Hace el vídeo del replay sin grabar la pantalla (portado del de KM2). La misma animación que en la
@@ -68,7 +70,9 @@ final class ReplayVideoRenderer {
 
     static let framesPerSecond: Int32 = 30
     /// Segundos tras la llegada: el principio del giro lento
-    static let tail: Double = 3
+    static let tail: Double = 2
+    /// Full HD: como mucho 1080 px de ancho (lo que usan Instagram y TikTok; recomprimen lo que pase)
+    static let maxWidth: CGFloat = 1_080
     /// Partes de la barra: descargar el mapa, cargar las vistas de arranque y el resto, los fotogramas
     private static let downloadShare = 0.2
     private static let loadingShare = 0.28
@@ -87,7 +91,10 @@ final class ReplayVideoRenderer {
     private let loadState = MapLoadState()
     private let clock: FrameClock
     private var overlayCache: (key: String, image: CGImage)?
+    /// El fotograma en que se rehicieron las cifras por última vez
+    private var countersIndex = -100
     private var staticLayer: CGImage?
+    private var staticBands: [(image: CGImage, rect: CGRect)] = []
     /// El tramo que se está escribiendo, los que se han cerrado al salir y su cierre en curso.
     private var segment: VideoSegment?
     private var closedSegments: [VideoSegment] = []
@@ -98,7 +105,8 @@ final class ReplayVideoRenderer {
 
     init(job: Job) {
         self.job = job
-        let timeline = ReplayTimeline(plan: job.plan)
+        // Los tiempos del vídeo: como mucho unos 30 s (el replay de la app dura más en rutas largas)
+        let timeline = ReplayTimeline.video(plan: job.plan)
         self.timeline = timeline
         let scene = ReplayScene(timeline: timeline, color: UIColor(named: "AccentColor") ?? .systemOrange, summits: job.summits)
         scene.start = job.start
@@ -106,18 +114,20 @@ final class ReplayVideoRenderer {
         scene.videoClock = true
         self.scene = scene
         director = ReplayDirector(timeline: timeline)
-        // Resolución nativa de la pantalla, en píxeles pares (como pide el codificador)
-        let scale = max(1, job.screenScale)
+        // Full HD con la proporción de la pantalla, en píxeles pares (como pide el codificador). El mapa
+        // se dibuja justo a esos píxeles (menos que los de la pantalla): menos que dibujar y copiar
+        let scale = min(max(1, job.screenScale), Self.maxWidth / max(1, job.screenSize.width))
         let pixelsW = (job.screenSize.width * scale / 2).rounded(.down) * 2
         let pixelsH = (job.screenSize.height * scale / 2).rounded(.down) * 2
         videoSize = CGSize(width: max(2, pixelsW), height: max(2, pixelsH))
         mapSize = CGSize(width: videoSize.width / scale, height: videoSize.height / scale)
-        mapView = ReplayScene.makeMapView(frame: CGRect(origin: .zero, size: mapSize))
+        mapView = ReplayScene.makeMapView(frame: CGRect(origin: .zero, size: mapSize), pixelRatio: scale)
         let rate = max(60, UIScreen.main.maximumFramesPerSecond)
         clock = FrameClock(rate: rate)
         mapView.isUserInteractionEnabled = false
         mapView.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: Float(rate), preferred: Float(rate))
-        mapView.mapboxMap.setTileCacheBudget(size: .tiles(320))
+        // Lo que vuelve a verse (al alejarse al final) no se recarga
+        mapView.mapboxMap.setTileCacheBudget(size: .tiles(640))
         loadState.attach(to: mapView)
         scene.setWeather(job.weather)
         scene.setSurroundings(job.surroundings)
@@ -175,12 +185,6 @@ final class ReplayVideoRenderer {
         guard loaded else { throw CancellationError() }
         progress.stage = .rendering
         let preloaded = CACurrentMediaTime()
-        defer {
-            if finishedOK {
-                let end = CACurrentMediaTime()
-                Self.log.info("Vídeo: descarga \(downloaded - started0, format: .fixed(precision: 1)) s, carga \(preloaded - downloaded, format: .fixed(precision: 1)) s, fotogramas y unión \(end - preloaded, format: .fixed(precision: 1)) s, mapa completo: \(mapComplete)")
-            }
-        }
 
         // 2. Los fotogramas, por tramos: cada tramo es un archivo con su codificador. Al salir de la app
         // iOS apaga el codificador (el archivo quedaría roto: «Operation interrupted»), así que el tramo
@@ -192,6 +196,18 @@ final class ReplayVideoRenderer {
         var started = CACurrentMediaTime()
         var timedFrames = 0
         var failing = 0
+        /// Fotogramas seguidos que agotaron la espera (teselas que no llegan, con o sin error)
+        var slow = 0
+        var stats = FrameStats()
+        /// La barra de progreso se mueve como mucho 10 veces por segundo (no en cada fotograma)
+        var shownAt: CFTimeInterval = 0
+        func show(_ index: Int) {
+            let now = CACurrentMediaTime()
+            guard now - shownAt >= 0.1 || index + 1 >= frames else { return }
+            shownAt = now
+            progress.fraction = Self.loadingShare + (1 - Self.loadingShare) * Double(index + 1) / Double(frames)
+            live.update(phase: .rendering, fraction: progress.fraction, remaining: progress.remaining)
+        }
         var done: [VideoSegment] = []
         defer {
             // Si no se llega al final, fuera los archivos
@@ -219,12 +235,12 @@ final class ReplayVideoRenderer {
             if let previous, let current = segment, previous.segment === current, previous.camera == frame.camera,
                frame.run == 0, !frame.showsHiker, !job.weather.hasWeather,
                UIApplication.shared.applicationState == .active, try await current.append(previous.buffer, at: index) {
-                progress.fraction = Self.loadingShare + (1 - Self.loadingShare) * Double(index + 1) / Double(frames)
-                live.update(phase: .rendering, fraction: progress.fraction, remaining: progress.remaining)
+                stats.repeated += 1
+                show(index)
                 index += 1
                 continue
             }
-            let overlay = autoreleasepool { overlayImage(for: frame) }
+            let overlay = autoreleasepool { overlayImage(for: frame, index: index) }
 
             var buffer: CVPixelBuffer?
             var rollback = false
@@ -248,9 +264,16 @@ final class ReplayVideoRenderer {
                 if segment == nil { segment = try VideoSegment(size: videoSize, firstIndex: index, director: director) }
                 let errorsBefore = loadState.errors
                 // Un fotograma completo dibujado después de mover la cámara y un refresco más (para que
-                // esté ya en pantalla): ni atrasado ni repetido
-                let settled = await loadState.settleFresh(clock: clock, maxSeconds: failing >= 5 ? 0.15 : (index == 0 ? 5 : 3))
+                // esté ya en pantalla): ni atrasado ni repetido. Hasta 3 s (el primero, 5); si dos seguidos
+                // agotan la espera (teselas que no llegan), los siguientes esperan poco hasta que vuelvan a
+                // completarse: mejor un trozo algo borroso que fotogramas de segundos
+                let wait = index == 0 ? 5 : (failing >= 5 ? 0.15 : (slow >= 2 ? 0.4 : 3))
+                let waitStart = CACurrentMediaTime()
+                let settled = await loadState.settleFresh(clock: clock, maxSeconds: wait)
+                stats.waiting += CACurrentMediaTime() - waitStart
                 failing = !settled && loadState.errors > errorsBefore ? failing + 1 : 0
+                slow = settled ? max(0, slow - 1) : min(10, slow + 1)
+                if !settled { stats.unsettled += 1 }
                 try Task.checkCancellation()
                 guard UIApplication.shared.applicationState == .active, let current = segment else { continue }
 
@@ -260,7 +283,9 @@ final class ReplayVideoRenderer {
                     rollback = true
                     break capture
                 }
+                let captureStart = CACurrentMediaTime()
                 var drew = autoreleasepool { draw(overlay: overlay, into: created, forcingUpdate: !settled) }
+                stats.capturing += CACurrentMediaTime() - captureStart
                 var retries = 0
                 while !drew && retries < 3 && UIApplication.shared.applicationState == .active {
                     retries += 1
@@ -301,7 +326,7 @@ final class ReplayVideoRenderer {
                 continue
             }
 
-            progress.fraction = Self.loadingShare + (1 - Self.loadingShare) * Double(index + 1) / Double(frames)
+            stats.drawn += 1
             timedFrames += 1
             if timedFrames == 1 {
                 started = CACurrentMediaTime()
@@ -309,10 +334,11 @@ final class ReplayVideoRenderer {
                 let perFrame = (CACurrentMediaTime() - started) / Double(timedFrames - 1)
                 progress.remaining = perFrame * Double(frames - index - 1)
             }
-            live.update(phase: .rendering, fraction: progress.fraction, remaining: progress.remaining)
+            show(index)
             index += 1
             if frame.isOver { break }
         }
+        let rendered = CACurrentMediaTime()
 
         // 3. Se cierra el último tramo y se unen todos
         progress.stage = .joining
@@ -329,7 +355,30 @@ final class ReplayVideoRenderer {
         guard !done.isEmpty else { throw RenderError.writer("sin fotogramas") }
         let url = try await VideoSegment.join(done)
         finishedOK = true
+
+        // Dónde se ha ido el tiempo (en el registro y, manteniendo pulsado el vídeo, a la vista)
+        let end = CACurrentMediaTime()
+        let drawn = max(1, stats.drawn)
+        let perFrame = (rendered - preloaded) / Double(drawn) * 1000
+        let text = String(format: "Descarga %.0f s · Preparación %.0f s · Fotogramas %.0f s (%ld a %.0f ms: %.0f esperando al mapa, %.0f copiándolo; %ld repetidos, %ld sin completar) · Unión %.0f s · %.0f×%.0f px",
+                          downloaded - started0, preloaded - downloaded, rendered - preloaded, stats.drawn, perFrame,
+                          stats.waiting / Double(drawn) * 1000, stats.capturing / Double(drawn) * 1000, stats.repeated, stats.unsettled,
+                          end - rendered, videoSize.width, videoSize.height)
+        progress.timings = text
+        Self.log.info("Vídeo: \(text, privacy: .public); mapa completo: \(mapComplete)")
         return url
+    }
+
+    /// Para medir dónde se va el tiempo de los fotogramas.
+    private struct FrameStats {
+        /// Fotogramas dibujados (los repetidos de la vista fija, aparte)
+        var drawn = 0
+        var repeated = 0
+        /// Segundos esperando a que Mapbox dibuje y copiando el mapa y las capas
+        var waiting = 0.0
+        var capturing = 0.0
+        /// Fotogramas que agotaron la espera
+        var unsettled = 0
     }
 
     // MARK: Descarga del mapa
@@ -452,7 +501,14 @@ final class ReplayVideoRenderer {
         // El mapa con las banderas, el montañero, el tiempo y la atribución de Mapbox, como en pantalla
         _ = mapView.drawHierarchy(in: rect, afterScreenUpdates: forcingUpdate)
         guard !Self.isBlank(context) else { return false }
-        if let fixed = overlay.fixed { UIImage(cgImage: fixed).draw(in: rect) }
+        // La capa fija, solo sus franjas con algo (no una imagen transparente de pantalla completa)
+        if let fixed = overlay.fixed {
+            let sx = rect.width / CGFloat(fixed.width), sy = rect.height / CGFloat(fixed.height)
+            for band in staticBands {
+                UIImage(cgImage: band.image).draw(in: CGRect(x: band.rect.minX * sx, y: band.rect.minY * sy,
+                                                             width: band.rect.width * sx, height: band.rect.height * sy))
+            }
+        }
         if let counters = overlay.counters {
             // Centradas, bajo la marca (la imagen lleva un margen para la sombra)
             let s = layoutScale
@@ -482,8 +538,10 @@ final class ReplayVideoRenderer {
     private var layoutHeight: CGFloat { (Self.layoutWidth * videoSize.height / videoSize.width).rounded() }
 
     /// Lo de encima del mapa en este fotograma. La marca, la sombra de arriba y el crédito no cambian
-    /// (se pintan una vez); las cifras se rehacen solo cuando cambia su texto.
-    private func overlayImage(for frame: ReplayFrame) -> OverlayLayers {
+    /// (se pintan una vez, y luego solo sus franjas con algo); las cifras se rehacen cuando cambia su
+    /// texto, como mucho cada 3 fotogramas (10 veces por segundo de vídeo: no se nota, y es lo más caro
+    /// de cada fotograma), y al llegar, con su valor exacto.
+    private func overlayImage(for frame: ReplayFrame, index: Int) -> OverlayLayers {
         let fraction = min(1, max(0, frame.run / max(1, timeline.plan.length)))
         if staticLayer == nil {
             let renderer = ImageRenderer(content: ReplayVideoOverlay(plan: timeline.plan, fraction: 0, weatherMark: weatherMark, part: .fixed)
@@ -492,9 +550,12 @@ final class ReplayVideoRenderer {
             renderer.scale = layoutScale
             renderer.isOpaque = false
             staticLayer = renderer.cgImage
+            staticBands = staticLayer.map(Self.bands) ?? []
         }
         let text = ReplayStatsRow.values(plan: timeline.plan, fraction: fraction)
-        if overlayCache?.key != text.key {
+        let due = overlayCache == nil || fraction >= 1 || index - countersIndex >= 3
+        if overlayCache?.key != text.key, due {
+            countersIndex = index
             let renderer = ImageRenderer(content: ReplayVideoOverlay(plan: timeline.plan, fraction: fraction, weatherMark: nil, part: .counters)
                 .environment(\.colorScheme, .dark))
             renderer.scale = layoutScale
@@ -508,6 +569,48 @@ final class ReplayVideoRenderer {
         var fixed: CGImage?
         var counters: CGImage?
         var fraction: Double
+    }
+
+    /// Las franjas de una imagen con algo pintado (lo transparente no se mezcla en cada fotograma).
+    private static func bands(of image: CGImage) -> [(image: CGImage, rect: CGRect)] {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return [(image, CGRect(x: 0, y: 0, width: width, height: height))] }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        // Filas con algo (de arriba abajo: la memoria del contexto va de arriba abajo)
+        var rows = [Bool](repeating: false, count: height)
+        for y in 0..<height {
+            let row = bytes + y * context.bytesPerRow
+            var x = 0
+            while x < width {
+                if row[x * 4 + 3] > 2 {
+                    rows[y] = true
+                    break
+                }
+                x += 2
+            }
+        }
+        var result: [(image: CGImage, rect: CGRect)] = []
+        var y = 0
+        while y < height {
+            guard rows[y] else { y += 1; continue }
+            var end = y
+            // Une los huecos pequeños
+            var gap = 0
+            var k = y
+            while k < height, gap < 24 {
+                if rows[k] { end = k; gap = 0 } else { gap += 1 }
+                k += 1
+            }
+            let top = max(0, y - 2), bottom = min(height, end + 3)
+            let rect = CGRect(x: 0, y: top, width: width, height: bottom - top)
+            if let crop = image.cropping(to: rect) { result.append((crop, rect)) }
+            y = bottom
+        }
+        return result
     }
 
     /// La marca oficial de Apple Weather (obligatoria si el vídeo muestra su tiempo), versión clara.
@@ -628,6 +731,8 @@ struct ReplayVideoScreen: View {
     @Environment(VideoExportCenter.self) private var center
     @State private var saving = false
     @State private var saveError: String?
+    /// Manteniendo pulsado el vídeo: cuánto ha tardado cada parte (para afinar)
+    @State private var showTimings = false
 
     var body: some View {
         VStack(spacing: Theme.Spacing.l) {
@@ -655,6 +760,15 @@ struct ReplayVideoScreen: View {
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.hero, style: .continuous))
                     .elevation(.high)
                     .frame(maxHeight: .infinity)
+                    .onLongPressGesture { withAnimation(Theme.Motion.spring) { showTimings.toggle() } }
+                if showTimings {
+                    Text(center.renderer?.progress.timings ?? "Ya estaba hecho: al momento")
+                        .font(.sarrio(12, .medium).monospacedDigit())
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
                 doneActions(url)
             } else if let errorMessage = center.errorMessage {
                 Spacer()
