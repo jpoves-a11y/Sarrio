@@ -68,6 +68,11 @@ public struct Panorama: Sendable {
         public var distance: Double
         /// Forma parte del horizonte (recortado contra el cielo).
         public var onSkyline: Bool
+        /// Metros hasta el pico más alto más cercano (como mucho 30 km): una antecima, casi nada; una
+        /// cumbre principal, mucho.
+        public var isolation: Double = 30_000
+        /// Grados que sobresale sobre el horizonte de alrededor (±3°), si se recorta contra el cielo.
+        public var relief: Double = 0
         public var id: Int64 { peak.id }
     }
 
@@ -84,7 +89,7 @@ public struct Panorama: Sendable {
     /// A qué distancia está el horizonte en cada uno de esos acimuts.
     public let skylineDistance: [Double]
     /// Las crestas por delante del horizonte (sin él), de más a menos importantes: cada una, una línea
-    /// de puntos de izquierda a derecha, ya suavizada.
+    /// de puntos de izquierda a derecha, ya simplificada (tramos rectos, con sus esquinas).
     public let ridges: [[RidgePoint]]
     /// Picos a la vista, de más a menos destacados.
     public let peaks: [SightedPeak]
@@ -111,14 +116,18 @@ public struct Panorama: Sendable {
         return skyline[i] * (1 - f) + skyline[j] * f
     }
 
-    /// El horizonte como una sola línea continua de 360°: un punto por rayo, suavizado unos
-    /// `smoothing` grados a cada lado (sin los escalones del relieve). Vacío sin relieve.
-    public func skylineContour(smoothing: Double = 0.5) -> [RidgePoint] {
+    /// El horizonte calculado para la calibración (la línea sin simplificar, con sus distancias).
+    public var profile: SkylineProfile { SkylineProfile(elevation: skyline, distance: skylineDistance) }
+
+    /// El horizonte como una sola línea continua de 360°, de tramos rectos: sin lo que se aparta menos
+    /// de `tolerance` grados de la recta (el ruido del relieve) y con todas sus esquinas (cimas en
+    /// punta y collados). Empieza y acaba en el norte. Vacío sin relieve.
+    public func skylineContour(tolerance: Double = PanoramaBuilder.lineTolerance) -> [RidgePoint] {
         guard hasTerrain, !skyline.isEmpty, skylineDistance.count == skyline.count else { return [] }
         let n = skyline.count, step = 360 / Double(n)
-        let radius = min(n / 4, max(0, Int((smoothing / step).rounded())))
-        let elevations = PanoramaBuilder.smooth(skyline, radius: radius, circular: true)
-        return (0..<n).map { RidgePoint(azimuth: Double($0) * step, elevation: elevations[$0], distance: skylineDistance[$0]) }
+        var points = (0..<n).map { RidgePoint(azimuth: Double($0) * step, elevation: skyline[$0], distance: skylineDistance[$0]) }
+        points.append(RidgePoint(azimuth: 360, elevation: skyline[0], distance: skylineDistance[0]))
+        return PanoramaBuilder.simplify(points, tolerance: tolerance)
     }
 }
 
@@ -149,6 +158,8 @@ public enum PanoramaBuilder {
         let samples = distances.count
         let n = max(1, options.azimuthSteps)
         let hasTerrain = !model.isEmpty
+        // El relieve con las cimas afiladas a su altitud oficial (el de 30 m las redondea)
+        let terrain = SharpTerrain(model: model, peaks: peaks, observer: observer, radius: options.radius)
 
         var skyline = [Double](repeating: 0, count: n)
         var skylineDistance = [Double](repeating: options.radius, count: n)
@@ -178,7 +189,7 @@ public enum PanoramaBuilder {
                     let sinLat2 = sinLat1 * cosDelta[i] + cosLat1 * sinDelta[i] * cosA
                     let lat2 = asin(sinLat2)
                     let lon2 = lon1 + atan2(sinA * sinDelta[i] * cosLat1, cosDelta[i] - sinLat1 * sinLat2)
-                    if let h = model.elevation(lat: lat2 / r, lon: lon2 / r) {
+                    if let h = terrain.elevation(lat: lat2 / r, lon: lon2 / r) {
                         let angle = Sight.elevationAngle(height: h, distance: distances[i], eye: eye)
                         if angle > best {
                             // Visible. Si veníamos de un tramo tapado lo bastante largo, la silueta de
@@ -215,10 +226,11 @@ public enum PanoramaBuilder {
             guard !peak.displayName.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
             let distance = Geo.distance(observer.lat, observer.lon, peak.lat, peak.lon)
             guard distance >= 150, distance <= options.radius else { continue }
-            guard let height = peak.ele ?? model.elevation(lat: peak.lat, lon: peak.lon) else { continue }
+            guard let height = peak.ele ?? terrain.elevation(lat: peak.lat, lon: peak.lon) else { continue }
             let azimuth = Sight.bearing(fromLat: observer.lat, fromLon: observer.lon, toLat: peak.lat, toLon: peak.lon)
             let angle = Sight.elevationAngle(height: height, distance: distance, eye: observer.elevation)
             var onSkyline = false
+            var relief = 0.0
             if hasTerrain {
                 // Lo más alto que se ve en su dirección antes de llegar a él (con un margen: el relieve
                 // suaviza la cima y no debe taparla)
@@ -232,12 +244,21 @@ public enum PanoramaBuilder {
                 }
                 if k >= 0, Double(profile[j * samples + k]) > angle + 0.05 { continue }
                 onSkyline = abs(angle - skyline[j]) < 0.25
+                if onSkyline {
+                    // Lo que sobresale sobre el horizonte de alrededor (±3°)
+                    let span = max(1, Int((3 / 360 * Double(n)).rounded()))
+                    var lowest = angle
+                    for k in -span...span { lowest = min(lowest, skyline[((j + k) % n + n) % n]) }
+                    relief = angle - lowest
+                }
             } else if distance > 40_000 {
                 // Sin relieve no se sabe qué tapa: solo los cercanos
                 continue
             }
-            sighted.append(Panorama.SightedPeak(peak: peak, azimuth: azimuth, elevation: angle, distance: distance, onSkyline: onSkyline))
+            sighted.append(Panorama.SightedPeak(peak: peak, azimuth: azimuth, elevation: angle, distance: distance,
+                                                onSkyline: onSkyline, relief: relief))
         }
+        isolate(&sighted, among: peaks, terrain: terrain)
         // Primero los recortados contra el cielo; luego los más altos y cercanos
         sighted.sort { score($0) > score($1) }
         if sighted.count > options.maxPeaks { sighted.removeLast(sighted.count - options.maxPeaks) }
@@ -329,7 +350,7 @@ public enum PanoramaBuilder {
     /// horizonte (`skylineGap`) y entre sí (`ridgeGap`), y como mucho `layers` una encima de otra en
     /// cada dirección. Eligen primero las más importantes: largas, cercanas y con un valle hondo
     /// detrás. Donde una se pega a otra (o al horizonte) tres rayos o más, se corta; cada trozo que
-    /// queda, suavizado.
+    /// queda, de tramos rectos (sin el ruido del relieve, con sus esquinas).
     static func organize(_ chains: [Chain], skyline: [Double], steps n: Int, minSpan: Double = 3,
                          skylineGap: Double = 0.2, ridgeGap: Double = 0.3, layers: Int = 3,
                          limit: Int = 120) -> [[Panorama.RidgePoint]] {
@@ -370,10 +391,12 @@ public enum PanoramaBuilder {
                         taken[(piece.bins[i] + g) % n].append(piece.points[i].elevation * (1 - f) + piece.points[i + 1].elevation * f)
                     }
                 }
-                let elevations = smooth(piece.points.map(\.elevation), radius: 2, circular: false)
-                ridges.append(piece.bins.indices.map { i in
-                    Panorama.RidgePoint(azimuth: Sight.normalizedAzimuth(Double(piece.bins[i]) * step),
-                                        elevation: elevations[i], distance: piece.points[i].distance)
+                let line = piece.bins.indices.map { i in
+                    Panorama.RidgePoint(azimuth: Double(piece.bins[i]) * step, elevation: piece.points[i].elevation,
+                                        distance: piece.points[i].distance)
+                }
+                ridges.append(simplify(line, tolerance: lineTolerance).map {
+                    Panorama.RidgePoint(azimuth: Sight.normalizedAzimuth($0.azimuth), elevation: $0.elevation, distance: $0.distance)
                 })
             }
         }
@@ -407,25 +430,178 @@ public enum PanoramaBuilder {
         return pieces
     }
 
-    /// Media móvil con pesos en triángulo, `radius` puntos a cada lado. Circular: el último punto es
-    /// vecino del primero; si no, en las puntas, con los que haya.
-    static func smooth(_ values: [Double], radius: Int, circular: Bool) -> [Double] {
-        let n = values.count
-        guard radius > 0, n > 2 else { return values }
-        return (0..<n).map { i in
-            var sum = 0.0, weights = 0.0
-            for k in -radius...radius {
-                var j = i + k
-                if circular {
-                    j = ((j % n) + n) % n
-                } else if j < 0 || j >= n {
-                    continue
+    /// Lo que puede apartarse una línea de la recta sin que se note (grados): menos es ruido del relieve.
+    public static let lineTolerance = 0.04
+
+    /// Douglas-Peucker: quita los puntos que se apartan menos de `tolerance` grados de la recta entre
+    /// sus vecinos que se quedan. Las esquinas (cimas, collados) se quedan; el ruido se va.
+    public static func simplify(_ points: [Panorama.RidgePoint], tolerance: Double) -> [Panorama.RidgePoint] {
+        guard points.count > 2, tolerance > 0 else { return points }
+        var keep = [Bool](repeating: false, count: points.count)
+        keep[0] = true
+        keep[points.count - 1] = true
+        var stack = [(0, points.count - 1)]
+        while let (a, b) = stack.popLast() {
+            guard b > a + 1 else { continue }
+            let ax = points[a].azimuth, ay = points[a].elevation
+            let dx = points[b].azimuth - ax, dy = points[b].elevation - ay
+            let length = max(1e-12, (dx * dx + dy * dy).squareRoot())
+            var worst = -1.0, index = a
+            for i in (a + 1)..<b {
+                let d = abs(dy * (points[i].azimuth - ax) - dx * (points[i].elevation - ay)) / length
+                if d > worst {
+                    worst = d
+                    index = i
                 }
-                let w = Double(radius + 1 - abs(k))
-                sum += values[j] * w
-                weights += w
             }
-            return sum / weights
+            if worst > tolerance {
+                keep[index] = true
+                stack.append((a, index))
+                stack.append((index, b))
+            }
+        }
+        return points.indices.filter { keep[$0] }.map { points[$0] }
+    }
+
+    /// Dónde tienes los pies: el relieve en tu punto; en una cima (a menos de `summitRadius` metros de
+    /// un pico con altitud oficial), esa altitud si es mayor (el relieve de 30 m redondea las cimas).
+    public static func ground(lat: Double, lon: Double, model: ElevationModel, peaks: [Peak],
+                              summitRadius: Double = 30) -> (elevation: Double?, summit: Peak?) {
+        let terrain = model.elevation(lat: lat, lon: lon)
+        var summit: Peak?
+        var nearest = summitRadius
+        for peak in peaks where peak.ele != nil {
+            let d = Geo.distance(lat, lon, peak.lat, peak.lon)
+            if d <= nearest {
+                nearest = d
+                summit = peak
+            }
+        }
+        if let summit, let ele = summit.ele { return (max(terrain ?? ele, ele), summit) }
+        return (terrain, nil)
+    }
+
+    /// El aislamiento de cada pico a la vista: metros hasta el pico más alto más cercano (entre todos
+    /// los de la zona, se vean o no), como mucho 30 km.
+    static func isolate(_ sighted: inout [Panorama.SightedPeak], among peaks: [Peak], terrain: SharpTerrain) {
+        guard !sighted.isEmpty else { return }
+        let reach = 30_000.0, cell = 0.1
+        var buckets: [Int64: [(lat: Double, lon: Double, height: Double)]] = [:]
+        func key(_ lat: Double, _ lon: Double) -> Int64 { Int64((lat / cell).rounded(.down)) * 100_000 + Int64((lon / cell).rounded(.down)) }
+        for peak in peaks {
+            guard let height = peak.ele ?? terrain.elevation(lat: peak.lat, lon: peak.lon) else { continue }
+            buckets[key(peak.lat, peak.lon), default: []].append((peak.lat, peak.lon, height))
+        }
+        for index in sighted.indices {
+            let p = sighted[index].peak
+            guard let height = p.ele ?? terrain.elevation(lat: p.lat, lon: p.lon) else { continue }
+            let latSpan = Int((reach / 111_195 / cell).rounded(.up))
+            let lonSpan = Int((reach / (111_195 * max(0.2, cos(p.lat * .pi / 180))) / cell).rounded(.up))
+            let row = Int64((p.lat / cell).rounded(.down)), column = Int64((p.lon / cell).rounded(.down))
+            var nearest = reach
+            for dr in -latSpan...latSpan {
+                for dc in -lonSpan...lonSpan {
+                    guard let bucket = buckets[(row + Int64(dr)) * 100_000 + column + Int64(dc)] else { continue }
+                    for other in bucket where other.height > height + 0.5 {
+                        let d = Geo.distance(p.lat, p.lon, other.lat, other.lon)
+                        if d > 1, d < nearest { nearest = d }
+                    }
+                }
+            }
+            sighted[index].isolation = nearest
         }
     }
+}
+
+/// El relieve con las cimas afiladas: donde un pico tiene altitud oficial por encima del relieve de
+/// 30 m (que redondea y rebaja las cimas), se levanta un cono estrecho (45°) hasta ella. Así las cimas
+/// cercanas salen en punta y a su altura, como se ven.
+struct SharpTerrain {
+    struct Cone {
+        var lat: Double
+        var lon: Double
+        var top: Double
+        var radius: Double
+    }
+
+    let model: ElevationModel
+    private let originLat: Double
+    private let originLon: Double
+    private let columns: Int
+    private let rows: Int
+    private let starts: [Int32]
+    private let cones: [Cone]
+    private let metersPerDegreeLon: Double
+    /// Celdas del índice (grados) y metros por grado de latitud
+    private static let cell = 0.005
+    private static let metersPerDegreeLat = 111_195.0
+    /// Pendiente del cono (1: 45°) y lo más que se levanta (más sería un dato malo).
+    static let slope = 1.0
+    static let maxRaise = 150.0
+
+    init(model: ElevationModel, peaks: [Peak], observer: Panorama.Observer, radius: Double) {
+        self.model = model
+        let cell = Self.cell, metersPerDegreeLat = Self.metersPerDegreeLat
+        let metersPerDegreeLon = 111_195 * max(0.2, cos(observer.lat * .pi / 180))
+        self.metersPerDegreeLon = metersPerDegreeLon
+        let latSpan = (radius + 2_000) / metersPerDegreeLat, lonSpan = (radius + 2_000) / metersPerDegreeLon
+        let originLat = observer.lat - latSpan, originLon = observer.lon - lonSpan
+        self.originLat = originLat
+        self.originLon = originLon
+        let columns = max(1, Int((2 * lonSpan / cell).rounded(.up)))
+        let rows = max(1, Int((2 * latSpan / cell).rounded(.up)))
+        self.columns = columns
+        self.rows = rows
+        var found: [Cone] = []
+        if !model.isEmpty {
+            for peak in peaks {
+                guard let ele = peak.ele, let base = model.elevation(lat: peak.lat, lon: peak.lon) else { continue }
+                let raise = ele - base
+                guard raise > 3, raise <= Self.maxRaise else { continue }
+                let coneRadius = raise / Self.slope + 1
+                // Si estás dentro del cono (en la ladera de la cima), no: te taparía la vista
+                let fromObserver = Geo.distance(observer.lat, observer.lon, peak.lat, peak.lon)
+                guard fromObserver > coneRadius + 20, fromObserver < radius + 1_000 else { continue }
+                found.append(Cone(lat: peak.lat, lon: peak.lon, top: ele, radius: coneRadius))
+            }
+        }
+        // Cada celda, con los conos que la tocan (índices seguidos: `starts[k]..<starts[k + 1]`)
+        var lists = [[Int32]](repeating: [], count: columns * rows)
+        for (i, cone) in found.enumerated() {
+            let dLat = cone.radius / metersPerDegreeLat, dLon = cone.radius / metersPerDegreeLon
+            let x0 = Int(((cone.lon - dLon - originLon) / cell).rounded(.down)), x1 = Int(((cone.lon + dLon - originLon) / cell).rounded(.down))
+            let y0 = Int(((cone.lat - dLat - originLat) / cell).rounded(.down)), y1 = Int(((cone.lat + dLat - originLat) / cell).rounded(.down))
+            for y in max(0, y0)...min(rows - 1, max(0, y1)) {
+                for x in max(0, x0)...min(columns - 1, max(0, x1)) { lists[y * columns + x].append(Int32(i)) }
+            }
+        }
+        var starts = [Int32](repeating: 0, count: columns * rows + 1)
+        var order: [Cone] = []
+        order.reserveCapacity(found.count)
+        for k in 0..<(columns * rows) {
+            starts[k] = Int32(order.count)
+            for i in lists[k] { order.append(found[Int(i)]) }
+        }
+        starts[columns * rows] = Int32(order.count)
+        self.starts = starts
+        cones = order
+    }
+
+    func elevation(lat: Double, lon: Double) -> Double? {
+        guard var h = model.elevation(lat: lat, lon: lon) else { return nil }
+        guard !cones.isEmpty else { return h }
+        let x = Int(((lon - originLon) / Self.cell).rounded(.down)), y = Int(((lat - originLat) / Self.cell).rounded(.down))
+        guard x >= 0, y >= 0, x < columns, y < rows else { return h }
+        let k = y * columns + x
+        let from = Int(starts[k]), to = Int(starts[k + 1])
+        guard from < to else { return h }
+        for i in from..<to {
+            let cone = cones[i]
+            let dx = (lon - cone.lon) * metersPerDegreeLon, dy = (lat - cone.lat) * Self.metersPerDegreeLat
+            let d = (dx * dx + dy * dy).squareRoot()
+            if d < cone.radius { h = max(h, cone.top - d * Self.slope) }
+        }
+        return h
+    }
+
 }

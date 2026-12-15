@@ -69,14 +69,14 @@ final class PanoramaBuilderTests: XCTestCase {
     private typealias Cone = (lat: Double, lon: Double, height: Double, radius: Double)
 
     /// Llanura a 1000 m con un cono por monte.
-    private func terrain(_ cones: [Cone]) -> ElevationModel {
-        let tiles = WebMercator.tiles(around: 42, lon: 0, radius: 32_000, zoom: 10).map { key -> ElevationTile in
+    private func terrain(_ cones: [Cone], zoom: Int = 10, reach: Double = 32_000) -> ElevationModel {
+        let tiles = WebMercator.tiles(around: 42, lon: 0, radius: reach, zoom: zoom).map { key -> ElevationTile in
             let size = 128
             var heights = [Float](repeating: 0, count: size * size)
             for row in 0..<size {
                 for col in 0..<size {
                     let p = WebMercator.coordinate(x: Double(key.x) + (Double(col) + 0.5) / Double(size),
-                                                   y: Double(key.y) + (Double(row) + 0.5) / Double(size), zoom: 10)
+                                                   y: Double(key.y) + (Double(row) + 0.5) / Double(size), zoom: zoom)
                     var h = 1000.0
                     for cone in cones {
                         let d = Geo.distance(p.lat, p.lon, cone.lat, cone.lon)
@@ -85,7 +85,7 @@ final class PanoramaBuilderTests: XCTestCase {
                     heights[row * size + col] = Float(h)
                 }
             }
-            return ElevationTile(zoom: 10, x: key.x, y: key.y, size: size, heights: heights)
+            return ElevationTile(zoom: zoom, x: key.x, y: key.y, size: size, heights: heights)
         }
         return ElevationModel(mosaics: [ElevationMosaic(tiles: tiles)!])
     }
@@ -116,40 +116,58 @@ final class PanoramaBuilderTests: XCTestCase {
         XCTAssertEqual(panorama.skylineDistance[0], 10_000, accuracy: 1_500)
         // Al oeste no hay nada: el horizonte cae un poco por la curvatura
         XCTAssertLessThan(panorama.skylineAngle(at: 270), 0)
-        // El horizonte es una línea entera: al norte, la silueta de A
+        // El horizonte es una línea entera de tramos rectos, del norte al norte: allí, la cima de A en punta
         let contour = panorama.skylineContour()
-        XCTAssertEqual(contour.count, 360)
-        XCTAssertEqual(contour[0].azimuth, 0)
+        XCTAssertEqual(contour.first?.azimuth, 0)
+        XCTAssertEqual(contour.last?.azimuth, 360)
+        XCTAssertLessThan(contour.count, 360)
         XCTAssertEqual(contour[0].distance, 10_000, accuracy: 1_500)
-        XCTAssertEqual(contour[0].elevation, panorama.skyline[0], accuracy: 0.5)
+        XCTAssertEqual(contour[0].elevation, panorama.skyline[0], accuracy: 1e-9)
         // Delante de A y de C solo se recorta el borde de la llanura (a unos 5 km la curvatura esconde
         // el suelo y detrás asoman los montes); ninguna cresta repite el horizonte
         XCTAssertEqual(panorama.ridges.count, 2)
         for ridge in panorama.ridges {
             XCTAssertTrue(ridge.allSatisfy { abs($0.distance - 5_000) < 500 })
         }
-        XCTAssertTrue(panorama.ridges.contains { ridge in ridge.contains { abs(Sight.azimuthDifference($0.azimuth, 0)) < 0.6 } })
-        XCTAssertTrue(panorama.ridges.contains { ridge in ridge.contains { abs(Sight.azimuthDifference($0.azimuth, 90)) < 0.6 } })
+        XCTAssertTrue(panorama.ridges.contains { Self.point(of: $0, at: 0) != nil })
+        XCTAssertTrue(panorama.ridges.contains { Self.point(of: $0, at: 90) != nil })
     }
 
-    func testTheSkylineIsOneSmoothLineAndTheFrontRidgeDoesNotRepeatIt() {
+    /// Una línea de tramos rectos en un acimut (interpolada), o nil si no pasa por él.
+    static func point(of line: [Panorama.RidgePoint], at azimuth: Double) -> Panorama.RidgePoint? {
+        for (a, b) in zip(line, line.dropFirst()) {
+            let span = Sight.azimuthDifference(a.azimuth, b.azimuth), offset = Sight.azimuthDifference(a.azimuth, azimuth)
+            guard span > 0, offset >= 0, offset <= span else { continue }
+            let f = offset / span
+            return Panorama.RidgePoint(azimuth: azimuth, elevation: a.elevation + (b.elevation - a.elevation) * f,
+                                       distance: a.distance + (b.distance - a.distance) * f)
+        }
+        return nil
+    }
+
+    func testTheSkylineIsOneLineWithItsCornersAndTheFrontRidgeDoesNotRepeatIt() {
         // Un monte alto y ancho a 20 km al norte y, delante, una loma más baja a 5 km
         let far: Cone = (lat: 42 + 20 * Self.km, lon: 0, height: 3000, radius: 6000)
         let near: Cone = (lat: 42 + 5 * Self.km, lon: 0, height: 1300, radius: 2000)
         let panorama = PanoramaBuilder.build(observer: observer, model: terrain([far, near]), peaks: [], options: options)
 
-        // El horizonte: 360 puntos, sin saltos de un rayo al siguiente (ni al cerrar por el norte)
+        // El horizonte: tramos rectos que no se apartan del calculado más que la tolerancia, en cada rayo
         let contour = panorama.skylineContour()
-        XCTAssertEqual(contour.count, 360)
-        let jumps = contour.indices.map { abs(contour[$0].elevation - contour[($0 + 1) % contour.count].elevation) }
-        XCTAssertLessThan(jumps.max() ?? 1, 0.6)
+        XCTAssertLessThan(contour.count, 200)
+        for j in 0..<panorama.skyline.count {
+            let az = Double(j)
+            guard let k = contour.firstIndex(where: { $0.azimuth >= az }) else { continue }
+            let b = contour[k], a = contour[max(0, k - 1)]
+            let f = b.azimuth > a.azimuth ? (az - a.azimuth) / (b.azimuth - a.azimuth) : 0
+            XCTAssertEqual(a.elevation + (b.elevation - a.elevation) * f, panorama.skyline[j], accuracy: 0.06)
+        }
         // Al norte, el horizonte es el monte lejano
         XCTAssertEqual(contour[0].distance, 20_000, accuracy: 2_500)
 
         // La loma de delante es una cresta, a su distancia, larga y por debajo del horizonte
-        let front = panorama.ridges.first { ridge in ridge.contains { abs(Sight.azimuthDifference($0.azimuth, 0)) < 0.6 } }
+        let front = panorama.ridges.first { Self.point(of: $0, at: 0) != nil }
         XCTAssertEqual(panorama.ridges.count, 1)
-        let north = front?.first { abs(Sight.azimuthDifference($0.azimuth, 0)) < 0.6 }
+        let north = front.flatMap { Self.point(of: $0, at: 0) }
         XCTAssertEqual(north?.distance ?? 0, 5_000, accuracy: 600)
         XCTAssertGreaterThan(panorama.skylineAngle(at: 0) - (north?.elevation ?? 99), 1)
         if let front, let first = front.first, let last = front.last {
@@ -194,8 +212,8 @@ final class PanoramaBuilderTests: XCTestCase {
         ], skyline: skyline, steps: 360)
         XCTAssertEqual(ridges.count, 3)
         XCTAssertEqual(Set(ridges.map { $0[0].elevation.rounded() }), [3, 1, 2])
-        // La que más importa, primera, entera y suavizada (plana sigue plana)
-        XCTAssertEqual(ridges[0].count, 41)
+        // La que más importa, primera y entera: plana, un solo tramo recto de 0° a 40°
+        XCTAssertEqual(ridges[0].map(\.azimuth), [0, 40])
         XCTAssertTrue(ridges[0].allSatisfy { abs($0.elevation - 3) < 1e-9 })
 
         // Pegada a otra solo un par de rayos: no se corta; tres o más, sí
@@ -208,6 +226,58 @@ final class PanoramaBuilderTests: XCTestCase {
         let wide = chain(0...20, 3, distance: 1_000)
         XCTAssertEqual(PanoramaBuilder.organize([wide, crossing], skyline: skyline, steps: 360).count, 2)
         XCTAssertEqual(PanoramaBuilder.organize([wide, long], skyline: skyline, steps: 360).count, 3)
+    }
+
+    func testSummitsAreSharpenedToTheirOfficialHeight() {
+        // Un cono a 5 km al norte que el relieve deja en 2600 m; su altitud oficial es 2680 m
+        let cone: Cone = (lat: 42 + 5 * Self.km, lon: 0, height: 2600, radius: 2500)
+        let model = terrain([cone], zoom: 12, reach: 9_000)
+        let peak = Peak(id: 9, name: "Afilado", ele: 2680, lat: cone.lat, lon: 0)
+        let plain = PanoramaBuilder.build(observer: observer, model: model, peaks: [], options: options)
+        let sharp = PanoramaBuilder.build(observer: observer, model: model, peaks: [peak], options: options)
+        let official = Sight.elevationAngle(height: 2680, distance: 5_000, eye: observer.elevation)
+        XCTAssertLessThan(plain.skylineAngle(at: 0), official - 0.6)
+        XCTAssertEqual(sharp.skylineAngle(at: 0), official, accuracy: 0.25)
+        // Solo en la cima: a unos grados, igual que sin afilar
+        XCTAssertEqual(sharp.skylineAngle(at: 6), plain.skylineAngle(at: 6), accuracy: 1e-9)
+        // Su punto está en la línea
+        let sighted = sharp.peaks.first { $0.peak.name == "Afilado" }
+        XCTAssertEqual(sighted?.elevation ?? 0, sharp.skylineAngle(at: 0), accuracy: 0.25)
+    }
+
+    func testIsolationTellsAForesummitFromItsSummit() {
+        let main = Peak(id: 1, name: "Pico Algas", ele: 3036, lat: 42 + 10 * Self.km, lon: 0)
+        let fore = Peak(id: 2, name: "Algas N", ele: 3032, lat: 42 + 10.15 * Self.km, lon: 0)
+        let panorama = PanoramaBuilder.build(observer: observer, model: .empty, peaks: [main, fore], options: options)
+        let isolation = Dictionary(uniqueKeysWithValues: panorama.peaks.map { ($0.peak.name, $0.isolation) })
+        XCTAssertEqual(isolation["Algas N"] ?? 0, 150, accuracy: 5)
+        XCTAssertEqual(isolation["Pico Algas"] ?? 0, 30_000, accuracy: 1)
+    }
+
+    func testStandingOnASummitUsesItsOfficialHeight() {
+        let summit = Peak(id: 1, name: "Cerler", ele: 2409, lat: 42, lon: 0.0001)
+        let model = terrain([(lat: 42, lon: 0, height: 2360, radius: 3000)])
+        let on = PanoramaBuilder.ground(lat: 42, lon: 0, model: model, peaks: [summit])
+        XCTAssertEqual(on.elevation ?? 0, 2409, accuracy: 0.01)
+        XCTAssertEqual(on.summit?.name, "Cerler")
+        let off = PanoramaBuilder.ground(lat: 42 + 2 * Self.km, lon: 0, model: model, peaks: [summit])
+        XCTAssertNil(off.summit)
+        XCTAssertLessThan(off.elevation ?? 9_999, 2360)
+    }
+
+    func testSimplifyKeepsCornersAndDropsNoise() {
+        // Una cima en punta con ruido de un par de centésimas de grado
+        let points = (0...80).map { i -> Panorama.RidgePoint in
+            let az = Double(i) * 0.25
+            let peak = 3 - abs(az - 10) * 0.5
+            let jitter = (i % 2 == 0 ? 0.015 : -0.015)
+            return Panorama.RidgePoint(azimuth: az, elevation: peak + jitter, distance: 9_000)
+        }
+        let simple = PanoramaBuilder.simplify(points, tolerance: 0.04)
+        XCTAssertLessThanOrEqual(simple.count, 5)
+        XCTAssertTrue(simple.contains { abs($0.azimuth - 10) < 0.3 })
+        XCTAssertEqual(simple.first?.azimuth, 0)
+        XCTAssertEqual(simple.last?.azimuth, 20)
     }
 
     func testWithoutTerrainNearbyPeaksAllShow() {

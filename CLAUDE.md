@@ -24,13 +24,18 @@ El plan completo por fases está en el README.
   - los grupos son un ramillete de banderas en un hito (`SummitFlag.image(.group)`) con el número en una placa que se dibuja al pedirla el mapa (`SummitFlag.countBadge`, `onStyleImageMissing`).
 - **Picos a la vista** (`Features/PeakFinder`, entrada desde el Globo): la cámara con las crestas y los nombres de los picos que tienes delante.
   - El panorama y la calibración son lógica pura en `SarrioKit/Panorama`:
-    - `PanoramaBuilder`: horizonte, crestas y picos que no tapa nada;
-    - `SkylineDetector` y `SkylineMatcher`: encajan la línea de las montañas de la imagen con el horizonte calculado;
-    - `LabelLayout`.
+    - `PanoramaBuilder`: horizonte, crestas y picos que no tapa nada; afila las cimas del relieve de 30 m con un cono hasta su altitud oficial (`SharpTerrain`) y, si estás en una cima, pone tus ojos a su altitud (`ground`);
+    - calibración automática, con el paisaje en color (no solo el brillo: con sol, roca y nieve brillan como el cielo):
+      - `SkyClassifier`: aprende en cada imagen qué es cielo (color con su degradado y textura) con las celdas seguras según el margen de la brújula;
+      - `SkylineAligner`: encaje directo del horizonte calculado con el mapa de cielo y monte (columnas acotadas y pesadas por la precisión del relieve) y ajuste fino robusto (Tukey) en franjas a resolución completa, con su incertidumbre honesta;
+      - `CalibrationFilter`: junta las medidas en el tiempo (descarta las sueltas raras, acepta un cambio repetido; con horizonte plano solo el desfase);
+    - `PeakImportance` y `LabelLayout`: un nombre por zona, el que más destaca (cumbre principal antes que antecima por aislamiento, altitud, lo que sobresale y la cercanía, los tuyos); con zoom salen los pequeños;
+    - `AltitudeReading`: tu altitud (oficial en una cima, GPS si es preciso, si no el relieve).
   - El relieve son los Terrain Tiles abiertos de AWS, guardados en el iPhone (`TerrainTileStore`).
   - La orientación sale de ARKit con `gravityAndHeading`.
-  - Líneas: el horizonte es una sola línea continua (`Panorama.skylineContour`) y va aparte de las crestas; las crestas de delante se unen sin cortes (huecos de 1-2 rayos, el norte) y se ordenan en `PanoramaBuilder.organize` (≥ 3°, separadas del horizonte y entre sí, como mucho 3 una encima de otra). En pantalla, curvas suaves.
-  - Calibración automática o manual (arrastrando), nunca más allá de la desviación de la brújula en ese momento (`SkylineMatcher.headingTolerance`, de `headingAccuracy`, 5-20°).
+  - Líneas técnicas: el horizonte es una sola línea continua (`Panorama.skylineContour`) y va aparte de las crestas; las crestas de delante se unen sin cortes (huecos de 1-2 rayos, el norte) y se ordenan en `PanoramaBuilder.organize` (≥ 3°, separadas del horizonte y entre sí, como mucho 3 una encima de otra). Sin medias móviles: tramos rectos con sus esquinas (Douglas-Peucker, 0,04°), pintados con uniones en ángulo.
+  - Calibración automática (cada 0,25 s en segundo plano, con la imagen entera de la cámara en color y su dirección exacta) o manual (arrastrando), nunca más allá de la desviación de la brújula en ese momento (`SkylineMatcher.headingTolerance`, de `headingAccuracy`, 5-20°).
+  - Capturas de calibración: manteniendo pulsado el texto de estado se guarda la imagen de la cámara con sus datos en el EXIF (`PeakFinderCapture`) para afinar con casos reales.
   - Zoom digital con los dedos o con el botón (hasta 5×).
   - Cada fotograma lo calcula el modelo (`PeakFinderModel.frame`): direcciones precalculadas y una sola matriz de cámara × calibración.
   - Los nombres priorizan el pico al que miras y el de primer plano, y conservan su sitio entre fotogramas (no se los quita uno de detrás).

@@ -4,9 +4,10 @@ import SceneKit
 import SwiftUI
 
 /// «Picos a la vista»: apuntas con la cámara a las montañas y Sarrio dibuja sus crestas y pone el
-/// nombre a los picos que tienes delante (con tu bandera si ya los has subido). Al tocar uno, su
-/// vuelo en 3D y sus cifras. Zoom con los dedos o con el botón. La calibración, automática (con la
-/// línea de las montañas) o a mano (arrastrando).
+/// nombre a los picos que tienes delante (con tu bandera si ya los has subido): los más importantes y,
+/// con zoom, también los pequeños. Al tocar uno, su vuelo en 3D y sus cifras. Arriba, tu altitud. La
+/// calibración, automática (con el paisaje que ve la cámara) o a mano (arrastrando). Manteniendo
+/// pulsado el texto de estado se guarda una captura de calibración para afinarla.
 struct PeakFinderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.peakPackStore) private var peakPackStore
@@ -14,6 +15,8 @@ struct PeakFinderView: View {
     @State private var model: PeakFinderModel?
     @State private var dragStart: (heading: Double, pitch: Double)?
     @State private var zoomStart: Double?
+    @State private var capture: CaptureFile?
+    @State private var capturing = false
 
     var body: some View {
         ZStack {
@@ -74,7 +77,7 @@ struct PeakFinderView: View {
             ZStack(alignment: .top) {
                 if model.phase == .ready {
                     CompassTape(heading: model.frame.facing)
-                        .frame(width: 236, height: 46)
+                        .frame(width: 210, height: 46)
                         .transition(.opacity)
                 }
                 HStack {
@@ -88,6 +91,10 @@ struct PeakFinderView: View {
                     }
                     .accessibilityLabel("Cerrar")
                     Spacer()
+                    if let altitude = model.altitude, model.phase == .ready {
+                        AltitudeChip(altitude: altitude, onSummit: model.summitName != nil)
+                            .transition(.opacity)
+                    }
                 }
             }
             if let panorama = model.panorama, model.phase == .ready {
@@ -128,6 +135,15 @@ struct PeakFinderView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+                // Discreto: manteniéndolo pulsado se guarda una captura de calibración y se comparte
+                .onLongPressGesture(minimumDuration: 0.8) {
+                    Task { await saveCapture(model) }
+                }
+                .accessibilityAction(named: "Guardar una captura de calibración") {
+                    Task { await saveCapture(model) }
+                }
             HStack(spacing: 0) {
                 ForEach(PeakFinderModel.Calibration.allCases) { mode in
                     Button {
@@ -177,6 +193,17 @@ struct PeakFinderView: View {
         .sensoryFeedback(.success, trigger: model.autoState) { _, new in new == .locked }
         // Al llegar al tope del ajuste, un toque seco
         .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.8), trigger: model.pinned) { _, new in new }
+        .sensoryFeedback(.success, trigger: capture?.url)
+        .sheet(item: $capture) { file in
+            ShareSheet(url: file.url).ignoresSafeArea()
+        }
+    }
+
+    private func saveCapture(_ model: PeakFinderModel) async {
+        guard !capturing else { return }
+        capturing = true
+        defer { capturing = false }
+        if let url = await model.captureCalibration() { capture = CaptureFile(url: url) }
     }
 
     private func zoomText(_ zoom: Double) -> String {
@@ -192,6 +219,7 @@ struct PeakFinderView: View {
             switch model.autoState {
             case .searching: return "Buscando la línea de las montañas"
             case .locked: return "Encajado con las montañas"
+            case .flat: return "Horizonte plano: apunta a los picos"
             case .unclear: return "Horizonte poco claro: prueba el ajuste manual"
             }
         }
@@ -267,8 +295,8 @@ private struct ARCameraView: UIViewRepresentable {
 
 /// Lo que se pinta sobre la cámara (`PeakFinderModel.frame`, que cambia en cada refresco): las
 /// crestas de delante, finas y más marcadas cuanto más cerca; encima, el horizonte, una sola línea
-/// continua y clara; la línea que ve la cámara cuando la calibración automática encaja; y los nombres
-/// de los picos con su línea hasta la cima.
+/// continua y clara, de tramos rectos con las cimas en punta; el borde que ve la cámara cuando la
+/// calibración automática encaja; y los nombres de los picos con su línea hasta la cima.
 private struct PeakFinderOverlay: View {
     let model: PeakFinderModel
 
@@ -290,22 +318,23 @@ private struct PeakFinderOverlay: View {
     }
 
     nonisolated private static func draw(_ frame: PeakFinderFrame, in context: inout GraphicsContext) {
+        // Líneas técnicas: tramos rectos con sus esquinas (uniones en ángulo, puntas planas) y un filo
+        // oscuro fino debajo para leerlas sobre la nieve
+        func technical(_ width: Double) -> StrokeStyle { StrokeStyle(lineWidth: width, lineCap: .butt, lineJoin: .miter, miterLimit: 3) }
         // Las crestas de delante (vienen de lejos a cerca): lejos, finas y tenues; cerca, algo más
         for ridge in frame.ridges {
-            let width = 0.8 + 0.5 * ridge.nearness
-            context.stroke(ridge.path, with: .color(.black.opacity(0.14 + 0.1 * ridge.nearness)),
-                           style: StrokeStyle(lineWidth: width + 1.2, lineCap: .round, lineJoin: .round))
-            context.stroke(ridge.path, with: .color(.white.opacity(0.3 + 0.4 * ridge.nearness)),
-                           style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+            let width = 0.7 + 0.3 * ridge.nearness
+            context.stroke(ridge.path, with: .color(.black.opacity(0.16 + 0.1 * ridge.nearness)), style: technical(width + 1))
+            context.stroke(ridge.path, with: .color(.white.opacity(0.3 + 0.35 * ridge.nearness)), style: technical(width))
         }
         // El horizonte, la línea de arriba, encima de todas
         if let skyline = frame.skyline {
-            context.stroke(skyline, with: .color(.black.opacity(0.28)), style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
-            context.stroke(skyline, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+            context.stroke(skyline, with: .color(.black.opacity(0.3)), style: technical(2.4))
+            context.stroke(skyline, with: .color(.white.opacity(0.95)), style: technical(1.4))
         }
-        // Lo que ve la cámara cuando encaja: un hilo fino del color de acento
+        // El borde que ve la cámara cuando encaja: un hilo fino del color de acento
         if let detected = frame.detected {
-            context.stroke(detected, with: .color(Theme.Colors.accent.opacity(0.6)), style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
+            context.stroke(detected, with: .color(Theme.Colors.accent.opacity(0.6)), style: technical(1))
         }
         for label in frame.labels {
             // Línea fina desde el nombre hasta la cima, y un punto en la cima
@@ -346,6 +375,53 @@ private struct PeakFinderLabel: View {
         .accessibilityLabel("\(sighted.peak.displayName), \(PeakFinderFrame.detail(sighted))")
         .accessibilityAddTraits(.isButton)
     }
+}
+
+// MARK: - Altitud
+
+/// Arriba a la derecha (simétrico a la X): tu altitud; en una cima, la oficial.
+private struct AltitudeChip: View {
+    let altitude: Double
+    let onSummit: Bool
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            Text(onSummit ? "CIMA" : "ALTITUD")
+                .font(.sarrio(8.5, .semibold))
+                .tracking(1.1)
+                .foregroundStyle(.white.opacity(0.7))
+            Text("\(altitude.groupedInteger) m")
+                .font(.sarrio(14, .semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .minimumScaleFactor(0.7)
+                .contentTransition(.numericText(value: altitude))
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 38)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
+        .environment(\.colorScheme, .dark)
+        .animation(Theme.Motion.spring, value: altitude)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(onSummit ? "En una cima de \(altitude.groupedInteger) metros" : "Altitud \(altitude.groupedInteger) metros")
+    }
+}
+
+// MARK: - Capturas
+
+private struct CaptureFile: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+/// La hoja de Compartir de iOS con un archivo, abierta sin tener que tocar nada más.
+private struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 // MARK: - Brújula
