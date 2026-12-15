@@ -732,13 +732,13 @@ enum PeakFinderGeometry {
                 var sum: Float = 0, squares: Float = 0, sumCb: Float = 0, sumCr: Float = 0
                 for sy in 0..<4 {
                     for sx in 0..<4 {
-                        let u = (Double(c) + (Double(sx) + 0.5) / 4) / Double(columns)
-                        let v = (Double(r) + (Double(sy) + 0.5) / 4) / Double(rows)
-                        let p = CGPoint(x: left + u * across, y: top + v * down).applying(toImage)
+                        let fx = (Double(c) + (Double(sx) + 0.5) / 4) / Double(columns)
+                        let fy = (Double(r) + (Double(sy) + 0.5) / 4) / Double(rows)
+                        let p = CGPoint(x: left + fx * across, y: top + fy * down).applying(toImage)
                         let px = Int(Double(p.x) * w), py = Int(Double(p.y) * h)
-                        let v = image.y(px, py)
-                        sum += v
-                        squares += v * v
+                        let value = image.y(px, py)
+                        sum += value
+                        squares += value * value
                         if sx % 2 == 1, sy % 2 == 1 {
                             let chroma = image.cbcr(px, py)
                             sumCb += chroma.0
