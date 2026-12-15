@@ -214,9 +214,11 @@ final class ReplayVideoRenderer {
             let frame = director.frame(at: elapsed, dt: dt)
             apply(frame, dt: dt)
 
+            // Repetir el anterior también espera al codificador: seguidos sin esperar llenarían su cola y
+            // AVFoundation cerraría la app
             if let previous, let current = segment, previous.segment === current, previous.camera == frame.camera,
                frame.run == 0, !frame.showsHiker, !job.weather.hasWeather,
-               UIApplication.shared.applicationState == .active, current.append(previous.buffer, at: index) {
+               UIApplication.shared.applicationState == .active, try await current.append(previous.buffer, at: index) {
                 progress.fraction = Self.loadingShare + (1 - Self.loadingShare) * Double(index + 1) / Double(frames)
                 live.update(phase: .rendering, fraction: progress.fraction, remaining: progress.remaining)
                 index += 1
@@ -252,7 +254,12 @@ final class ReplayVideoRenderer {
                 try Task.checkCancellation()
                 guard UIApplication.shared.applicationState == .active, let current = segment else { continue }
 
-                guard let created = try await current.makeBuffer() else { rollback = true; break capture }
+                guard let created = try await current.makeBuffer() else {
+                    // Se cerró al salir de la app mientras esperaba al codificador: este fotograma, al volver
+                    if segment !== current { continue }
+                    rollback = true
+                    break capture
+                }
                 var drew = autoreleasepool { draw(overlay: overlay, into: created, forcingUpdate: !settled) }
                 var retries = 0
                 while !drew && retries < 3 && UIApplication.shared.applicationState == .active {
@@ -264,16 +271,19 @@ final class ReplayVideoRenderer {
                 // Si la app salió mientras tanto, el fotograma puede estar a medias: otra vez al volver
                 guard UIApplication.shared.applicationState == .active, segment === current else { continue }
                 guard drew else { throw RenderError.capture }
-                buffer = created
-                break
+                // Al vídeo en cuanto el codificador lo admite (si mientras tanto se sale de la app y se
+                // cierra el tramo, este fotograma otra vez al volver)
+                if try await current.append(created, at: index) {
+                    buffer = created
+                    break
+                }
+                if segment !== current { continue }
+                rollback = true
+                break capture
             }
 
             if !rollback, let buffer, let current = segment {
-                if current.append(buffer, at: index) {
-                    previous = (buffer, frame.camera, current)
-                } else {
-                    rollback = true
-                }
+                previous = (buffer, frame.camera, current)
             }
             if rollback {
                 // El codificador se cortó antes de cerrar el tramo: se rehace desde su principio
@@ -876,6 +886,8 @@ final class VideoSegment {
     private let input: AVAssetWriterInput
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private var count = 0
+    /// Cerrado o cancelado: ya no admite fotogramas (añadir uno lanzaría una excepción de AVFoundation)
+    private var closed = false
     var errorText: String? { writer.error?.localizedDescription }
 
     init(size: CGSize, firstIndex: Int, director: ReplayDirector) throws {
@@ -915,23 +927,31 @@ final class VideoSegment {
         writer.startSession(atSourceTime: .zero)
     }
 
-    /// Un búfer libre para el siguiente fotograma; nil si el codificador ya no escribe.
-    func makeBuffer() async throws -> CVPixelBuffer? {
+    /// Espera a que el codificador admita otro fotograma (hasta unos 4 s). False si el tramo ya no
+    /// escribe (cerrado, cancelado o con error) o no llega a estar listo. Añadir un fotograma sin que
+    /// esté listo lanza una excepción de AVFoundation que cierra la app: siempre se pasa por aquí.
+    private func waitUntilReady() async throws -> Bool {
         var waits = 0
-        while !input.isReadyForMoreMediaData {
+        while !closed, writer.status == .writing, !input.isReadyForMoreMediaData {
             waits += 1
-            guard waits < 1000, writer.status == .writing else { return nil }
+            guard waits < 1000 else { return false }
             try await Task.sleep(nanoseconds: 4_000_000)
         }
-        guard writer.status == .writing, let pool = adaptor.pixelBufferPool else { return nil }
+        return !closed && writer.status == .writing && input.isReadyForMoreMediaData
+    }
+
+    /// Un búfer libre para el siguiente fotograma; nil si el codificador ya no escribe.
+    func makeBuffer() async throws -> CVPixelBuffer? {
+        guard try await waitUntilReady(), let pool = adaptor.pixelBufferPool else { return nil }
         var created: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &created)
         return created
     }
 
-    /// Añade el fotograma `index` del vídeo (en el tramo, desde su principio).
-    func append(_ buffer: CVPixelBuffer, at index: Int) -> Bool {
-        guard writer.status == .writing else { return false }
+    /// Añade el fotograma `index` del vídeo (en el tramo, desde su principio) en cuanto el codificador
+    /// lo admite. False si el tramo ya no escribe.
+    func append(_ buffer: CVPixelBuffer, at index: Int) async throws -> Bool {
+        guard try await waitUntilReady() else { return false }
         let ok = adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index - firstIndex), timescale: ReplayVideoRenderer.framesPerSecond))
         if ok { count += 1 }
         return ok
@@ -939,7 +959,8 @@ final class VideoSegment {
 
     /// Cierra el archivo con la duración exacta de sus fotogramas. True si quedó bien (o vacío).
     func finish() async -> Bool {
-        guard writer.status == .writing else { return writer.status == .completed }
+        guard writer.status == .writing, !closed else { return writer.status == .completed }
+        closed = true
         if count == 0 {
             writer.cancelWriting()
             try? FileManager.default.removeItem(at: url)
@@ -957,6 +978,7 @@ final class VideoSegment {
     var isEmpty: Bool { count == 0 }
 
     func cancel() {
+        closed = true
         if writer.status == .writing { writer.cancelWriting() }
         try? FileManager.default.removeItem(at: url)
     }

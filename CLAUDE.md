@@ -40,7 +40,7 @@ El plan completo por fases está en el README.
   - añaden de cerca (zoom ≥ 12) el satélite al doble de detalle (`MapDecor.addDetailImagery`, teselas de 256);
   - guardan 512 teselas en caché;
   - van con antialiasing ×4.
-- **Replay 3D:** el motor (`SarrioKit/Replay`: plan, cámara, tiempos, sol) sigue los tiempos y la cámara del replay de KM2 (repo `runna-io`), sin la bandera. Se reproduce en Mapbox (`Features/Replay`) con un CADisplayLink, precargando antes todas las vistas; el tiempo atmosférico sale de WeatherKit y se pinta sobre el cristal (`WetGlassView`).
+- **Replay 3D:** el motor (`SarrioKit/Replay`: plan, cámara, tiempos, sol) sigue los tiempos y la cámara del replay de KM2 (repo `runna-io`), sin la bandera. Se reproduce en Mapbox (`Features/Replay`) con un CADisplayLink, precargando antes todas las vistas; el tiempo atmosférico sale de WeatherKit y se pinta sobre el cristal (`WetGlassView`). El vídeo nunca añade un fotograma sin que el codificador esté listo (`VideoSegment.append` espera): si no, AVFoundation lanza una excepción y la app se cierra.
 - **La detección de cumbres se hace en el iPhone** (`SarrioKit.PeakDetector`). Los picos viajan dentro de la app (`peaks.tsv`, `SarrioKit.PeakBundle`), generados en cada build de TestFlight desde Turso (`backend/scripts/export-peaks-bundle.mjs`). Solo se piden al servidor (`GET /v1/peaks/pack/:cell`) las celdas que la copia no cubre, o todas si `GET /v1/peaks/version` es más nuevo que la copia. Si importas regiones nuevas, añádelas a `BUNDLED_REGIONS` en ese script.
 - **Emblemas y retos:**
   - Las reglas se evalúan en el servidor (`backend/src/services/achievements.ts`), en hora de Madrid. Las subidas devuelven `newBadges` y la app los celebra.
