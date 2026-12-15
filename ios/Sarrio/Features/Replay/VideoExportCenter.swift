@@ -1,4 +1,5 @@
 import BackgroundTasks
+import ReplayKit
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -7,22 +8,42 @@ import UserNotifications
 
 /// El vídeo 3D que se está creando (uno a la vez). No depende de la pantalla que lo pidió: vive en su
 /// propia ventana, por encima de todo, y se puede minimizar a una tarjeta flotante para seguir usando
-/// Sarrio mientras se crea. El mapa del vídeo siempre está en pantalla (Mapbox solo dibuja lo que se
-/// ve): en grande en la pantalla del vídeo o en pequeño en la tarjeta.
+/// Sarrio mientras se prepara.
+///
+/// Lo normal es grabarlo en directo (`ReplayLiveRecorder`): se prepara el mapa y se graba el vuelo con
+/// la grabación de pantalla de iOS, en lo que dura. Si iOS no deja grabar (sin permiso, no disponible o
+/// no llegan los fotogramas), se crea fotograma a fotograma como antes (`ReplayVideoRenderer`).
 @MainActor
 @Observable
 final class VideoExportCenter {
     private(set) var job: ReplayVideoRenderer.Job?
+    /// Fotograma a fotograma (el respaldo)
     private(set) var renderer: ReplayVideoRenderer?
+    /// En directo
+    private(set) var recorder: ReplayLiveRecorder?
     private(set) var url: URL?
     private(set) var errorMessage: String?
+    /// Por qué se hace fotograma a fotograma (sin permiso para grabar la pantalla…)
+    private(set) var notice: String?
+    /// Grabando en directo: esta ventana queda transparente (el vuelo está debajo, en la de la app)
+    private(set) var isRecording = false
+    /// La grabación en directo se ha parado o cortado: se puede volver a grabar
+    private(set) var interruption: String?
     /// En grande (la pantalla del vídeo) o minimizado (la tarjeta flotante)
     private(set) var expanded = true
     var saved = false
     private var task: Task<Void, Never>?
     private var window: VideoExportWindow?
+    /// Lista para grabar con la pantalla minimizada: se graba al abrirla
+    private var expandWaiter: CheckedContinuation<Void, Never>?
 
-    var isWorking: Bool { renderer != nil && url == nil && errorMessage == nil }
+    var progress: ReplayVideoProgress? { renderer?.progress ?? recorder?.progress }
+    var isWorking: Bool { (renderer != nil || recorder != nil) && url == nil && errorMessage == nil }
+    /// La grabación en directo espera a la pantalla grande (o a que se vuelva a grabar)
+    var isWaitingToRecord: Bool {
+        renderer == nil && url == nil && errorMessage == nil && !isRecording
+            && (interruption != nil || recorder?.progress.stage == .ready)
+    }
 
     /// Empieza el vídeo; si ya hay uno en curso, lo muestra (uno a la vez).
     func start(_ job: ReplayVideoRenderer.Job) {
@@ -33,6 +54,9 @@ final class VideoExportCenter {
         self.job = job
         url = nil
         errorMessage = nil
+        notice = nil
+        interruption = nil
+        isRecording = false
         saved = false
         expanded = true
         // El mismo vídeo ya hecho (misma salida, mismo mapa y tiempo): al momento
@@ -41,26 +65,46 @@ final class VideoExportCenter {
             showWindow()
             return
         }
-        let renderer = ReplayVideoRenderer(job: job)
-        self.renderer = renderer
         showWindow()
+        guard RPScreenRecorder.shared().isAvailable else {
+            startFrames(job, notice: "La grabación de pantalla de iOS no está disponible ahora: el vídeo se crea fotograma a fotograma (tarda más).")
+            return
+        }
+        let recorder = ReplayLiveRecorder(job: job)
+        self.recorder = recorder
         task = Task { [weak self] in
             do {
-                let made = try await renderer.render()
-                VideoCache.store(made, for: job)
+                try await recorder.prepare()
                 guard let self else { return }
-                withAnimation(Theme.Motion.spring) { self.url = made }
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                // Si no se está mirando (minimizado), un aviso
-                if !self.expanded { VideoNotices.videoReady(title: job.title) }
+                try await self.record(with: recorder, job: job)
             } catch is CancellationError {
             } catch {
-                self?.errorMessage = error.localizedDescription
+                self?.handle(error, recorder: recorder, job: job)
             }
         }
     }
 
+    /// Vuelve a grabar el vuelo (ya cargado) tras pararlo o cortarse.
+    func retryRecording() {
+        guard let recorder, let job, interruption != nil else { return }
+        interruption = nil
+        task = Task { [weak self] in
+            do {
+                try await self?.record(with: recorder, job: job)
+            } catch is CancellationError {
+            } catch {
+                self?.handle(error, recorder: recorder, job: job)
+            }
+        }
+    }
+
+    /// Para la grabación en directo (tocando la pantalla mientras se graba).
+    func stopRecording() {
+        recorder?.stop()
+    }
+
     func minimize() {
+        guard !isRecording else { return }
         expanded = false
         layoutWindow(animated: true)
     }
@@ -69,20 +113,135 @@ final class VideoExportCenter {
         guard job != nil else { return }
         expanded = true
         layoutWindow(animated: true)
+        expandWaiter?.resume()
+        expandWaiter = nil
     }
 
     /// Cancela o cierra: se borra el archivo temporal y se quita la ventana.
     func close() {
         task?.cancel()
         task = nil
+        expandWaiter?.resume()
+        expandWaiter = nil
+        if let recorder {
+            recorder.live.end(phase: nil)
+            recorder.discard()
+        }
         if let url { try? FileManager.default.removeItem(at: url) }
         job = nil
         renderer = nil
+        recorder = nil
         url = nil
         errorMessage = nil
+        notice = nil
+        interruption = nil
+        isRecording = false
         saved = false
         window?.isHidden = true
         window = nil
+    }
+
+    // MARK: En directo
+
+    /// Graba el vuelo en cuanto la pantalla del vídeo está en grande: el permiso de iOS, la ventana
+    /// transparente y el vuelo a pantalla completa (unos 30 s).
+    private func record(with recorder: ReplayLiveRecorder, job: ReplayVideoRenderer.Job) async throws {
+        if !expanded {
+            // Minimizada: la tarjeta dice «Toca para grabar»
+            recorder.live.update(phase: .mapReady, fraction: 1, remaining: nil, force: true)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            await withCheckedContinuation { expandWaiter = $0 }
+        }
+        try Task.checkCancellation()
+        try await recorder.startCapture()
+        // Cerrado mientras iOS pedía el permiso: la grabación ya había empezado
+        guard !Task.isCancelled, self.recorder === recorder else {
+            recorder.discard()
+            throw CancellationError()
+        }
+        expanded = true
+        layoutWindow(animated: false)
+        isRecording = true
+        let made: URL
+        do {
+            made = try await recorder.fly()
+        } catch {
+            isRecording = false
+            throw error
+        }
+        isRecording = false
+        guard self.recorder === recorder else {
+            try? FileManager.default.removeItem(at: made)
+            throw CancellationError()
+        }
+        VideoCache.store(made, for: job)
+        recorder.live.end(phase: .done)
+        recorder.discard()
+        withAnimation(Theme.Motion.spring) { url = made }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    /// Lo que pasa si la grabación en directo no sale: sin grabación de iOS, fotograma a fotograma; si
+    /// se paró o se cortó, se puede volver a grabar.
+    private func handle(_ error: Error, recorder: ReplayLiveRecorder, job: ReplayVideoRenderer.Job) {
+        guard self.recorder === recorder else { return }
+        guard let failure = error as? ReplayLiveRecorder.RecordError else {
+            recorder.live.end(phase: .failed)
+            recorder.discard()
+            errorMessage = error.localizedDescription
+            return
+        }
+        let fallback: String?
+        switch failure {
+        case .declined: fallback = "Sin permiso para grabar la pantalla"
+        case .unavailable: fallback = "La grabación de pantalla de iOS no está disponible ahora"
+        case .noFrames: fallback = "La grabación de pantalla no ha llegado"
+        case .interrupted, .stopped, .writer: fallback = nil
+        }
+        if let fallback {
+            // Fotograma a fotograma, como antes (el mapa ya está descargado)
+            recorder.live.end(phase: nil)
+            recorder.discard()
+            self.recorder = nil
+            startFrames(job, notice: "\(fallback): el vídeo se crea fotograma a fotograma (tarda más).")
+            return
+        }
+        switch failure {
+        case .stopped:
+            interruption = "Has parado la grabación."
+        case .interrupted:
+            interruption = "La grabación se ha cortado: al salir de Sarrio o con una llamada, iOS deja de dibujar el mapa."
+        default:
+            recorder.live.end(phase: .failed)
+            recorder.discard()
+            errorMessage = failure.localizedDescription
+            return
+        }
+        expanded = true
+        layoutWindow(animated: true)
+    }
+
+    // MARK: Fotograma a fotograma
+
+    private func startFrames(_ job: ReplayVideoRenderer.Job, notice: String?) {
+        self.notice = notice
+        let renderer = ReplayVideoRenderer(job: job)
+        self.renderer = renderer
+        task = Task { [weak self] in
+            do {
+                let made = try await renderer.render()
+                VideoCache.store(made, for: job)
+                guard let self, self.renderer === renderer else { return }
+                withAnimation(Theme.Motion.spring) { self.url = made }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                // Si no se está mirando (minimizado), un aviso
+                if !self.expanded { VideoNotices.videoReady(title: job.title) }
+            } catch is CancellationError {
+            } catch {
+                guard let self, self.renderer === renderer else { return }
+                self.errorMessage = error.localizedDescription
+            }
+        }
     }
 
     // MARK: Ventana
@@ -196,7 +355,9 @@ private struct VideoExportOverlay: View {
 
     var body: some View {
         Group {
-            if center.expanded {
+            if center.isRecording {
+                LiveRecordingShield()
+            } else if center.expanded {
                 ReplayVideoScreen()
                     .transition(.opacity)
             } else {
@@ -205,6 +366,26 @@ private struct VideoExportOverlay: View {
             }
         }
         .animation(Theme.Motion.spring, value: center.expanded)
+        // Grabando: sin barra de estado ni indicador de inicio (el vuelo ocupa toda la pantalla)
+        .statusBarHidden(center.isRecording)
+        .persistentSystemOverlays(center.isRecording ? .hidden : .automatic)
+    }
+}
+
+/// Mientras se graba en directo no hay nada a la vista en esta ventana (no sale en el vídeo): el vuelo
+/// está debajo, en la de la app. Un toque en cualquier sitio para la grabación.
+private struct LiveRecordingShield: View {
+    @Environment(VideoExportCenter.self) private var center
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .ignoresSafeArea()
+            .onTapGesture { center.stopRecording() }
+            .accessibilityElement()
+            .accessibilityLabel("Grabando el vuelo")
+            .accessibilityHint("Toca para parar la grabación")
+            .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -223,6 +404,11 @@ struct VideoExportMiniCard: View {
                     Color.black
                     if let renderer = center.renderer, center.url == nil, center.errorMessage == nil {
                         ReplayVideoMapHost(renderer: renderer)
+                    } else if center.recorder != nil, center.url == nil, center.errorMessage == nil {
+                        // En directo el vuelo se carga sin verse: se graba a pantalla completa
+                        Image(systemName: center.isWaitingToRecord ? "record.circle" : "mountain.2")
+                            .font(.system(size: 30, weight: .light))
+                            .foregroundStyle(center.isWaitingToRecord ? Theme.Colors.accent : .white)
                     } else if center.url != nil {
                         Image(systemName: "checkmark")
                             .font(.system(size: 30, weight: .light))
@@ -236,10 +422,15 @@ struct VideoExportMiniCard: View {
                 .frame(height: Self.size.height - 46)
                 .clipped()
                 HStack(spacing: 6) {
-                    if let renderer = center.renderer, center.isWorking {
-                        MiniRing(fraction: renderer.progress.fraction, paused: renderer.progress.isPaused)
+                    if center.isWaitingToRecord {
+                        Text("Toca para grabar")
+                            .font(.sarrio(13, .semibold))
+                            .foregroundStyle(Theme.Colors.accent)
+                            .minimumScaleFactor(0.7)
+                    } else if let progress = center.progress, center.isWorking {
+                        MiniRing(fraction: progress.fraction, paused: progress.isPaused)
                             .frame(width: 18, height: 18)
-                        Text("\(Int((renderer.progress.fraction * 100).rounded(.down))) %")
+                        Text("\(Int((progress.fraction * 100).rounded(.down))) %")
                             .font(.sarrio(14, .bold).monospacedDigit())
                             .foregroundStyle(Theme.Colors.textPrimary)
                             .minimumScaleFactor(0.7)
@@ -260,7 +451,7 @@ struct VideoExportMiniCard: View {
             .elevation(.high)
         }
         .buttonStyle(.pressableCard)
-        .accessibilityLabel(center.url != nil ? "Vídeo listo. Abrir" : "Creando el vídeo. Abrir")
+        .accessibilityLabel(center.url != nil ? "Vídeo listo. Abrir" : (center.isWaitingToRecord ? "Listo para grabar el vídeo. Abrir" : "Creando el vídeo. Abrir"))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

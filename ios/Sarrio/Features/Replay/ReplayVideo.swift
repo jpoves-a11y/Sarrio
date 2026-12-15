@@ -15,7 +15,8 @@ import WeatherKit
 @MainActor
 @Observable
 final class ReplayVideoProgress {
-    enum Stage { case downloading, loading, rendering, joining }
+    /// `ready` y `recording`: la grabación en directo (lista para grabar y grabando).
+    enum Stage { case downloading, loading, rendering, joining, ready, recording }
     /// 0…1 del trabajo entero (descargar el mapa, cargarlo y luego los fotogramas)
     var fraction: Double = 0
     var stage: Stage = .downloading
@@ -68,7 +69,7 @@ final class ReplayVideoRenderer {
         }
     }
 
-    static let framesPerSecond: Int32 = 30
+    static let framesPerSecond: Int32 = VideoEncoding.framesPerSecond
     /// Segundos tras la llegada: el principio del giro lento
     static let tail: Double = 2
     /// Full HD: como mucho 1080 px de ancho (lo que usan Instagram y TikTok; recomprimen lo que pase)
@@ -116,10 +117,8 @@ final class ReplayVideoRenderer {
         director = ReplayDirector(timeline: timeline)
         // Full HD con la proporción de la pantalla, en píxeles pares (como pide el codificador). El mapa
         // se dibuja justo a esos píxeles (menos que los de la pantalla): menos que dibujar y copiar
-        let scale = min(max(1, job.screenScale), Self.maxWidth / max(1, job.screenSize.width))
-        let pixelsW = (job.screenSize.width * scale / 2).rounded(.down) * 2
-        let pixelsH = (job.screenSize.height * scale / 2).rounded(.down) * 2
-        videoSize = CGSize(width: max(2, pixelsW), height: max(2, pixelsH))
+        let (pixels, scale) = VideoEncoding.size(screen: job.screenSize, scale: job.screenScale, maxWidth: Self.maxWidth)
+        videoSize = pixels
         mapSize = CGSize(width: videoSize.width / scale, height: videoSize.height / scale)
         mapView = ReplayScene.makeMapView(frame: CGRect(origin: .zero, size: mapSize), pixelRatio: scale)
         let rate = max(60, UIScreen.main.maximumFramesPerSecond)
@@ -383,33 +382,10 @@ final class ReplayVideoRenderer {
 
     // MARK: Descarga del mapa
 
-    /// Descarga el mapa de la ruta. Con la app fuera sigue (iOS 26+: tarea continua; antes, el rato
-    /// extra que da iOS); si se corta, se reintenta al volver (lo ya descargado se queda). Si termina
-    /// estando fuera, avisa: el resto (dibujar el vídeo) necesita la app abierta.
+    /// Descarga el mapa de la ruta (ver `RouteMapDownload`).
     private func downloadMap() async throws -> Bool {
-        let progress = self.progress
-        let live = self.live
         let points = timeline.plan.points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
-        let work = BackgroundWork.begin(title: "Vídeo de \(job.title)", subtitle: "Descargando el mapa")
-        var complete = false
-        for _ in 0..<3 {
-            complete = await MapPrefetcher.shared.prefetchRoute(activityId: job.activityId, points: points) { fraction in
-                progress.fraction = fraction * Self.downloadShare
-                live.update(phase: .downloading, fraction: progress.fraction, remaining: nil)
-                work.report(fraction)
-            }
-            try Task.checkCancellation()
-            // Sin red, o cortada al salir sin tarea continua: al volver, otra vez
-            if complete || UIApplication.shared.applicationState == .active { break }
-            await waitUntilActive()
-        }
-        work.end(success: complete)
-        progress.fraction = Self.downloadShare
-        if UIApplication.shared.applicationState != .active {
-            live.update(phase: .mapReady, fraction: progress.fraction, remaining: nil, force: true)
-            VideoNotices.mapReady(title: job.title)
-        }
-        return complete
+        return try await RouteMapDownload.run(job: job, points: points, progress: progress, live: live, share: Self.downloadShare)
     }
 
     // MARK: Pausa al salir de la app
@@ -446,8 +422,8 @@ final class ReplayVideoRenderer {
                 self.progress.isPaused = false
                 let phase: VideoExportAttributes.Phase = switch self.progress.stage {
                 case .downloading: .downloading
-                case .loading: .loading
-                case .rendering, .joining: .rendering
+                case .loading, .ready: .loading
+                case .rendering, .joining, .recording: .rendering
                 }
                 self.live.update(phase: phase, fraction: self.progress.fraction, remaining: nil, force: true)
             }
@@ -457,14 +433,7 @@ final class ReplayVideoRenderer {
     /// Espera a que la app vuelva a estar activa. True si ha tenido que esperar.
     @discardableResult
     private func waitUntilActive() async -> Bool {
-        guard UIApplication.shared.applicationState != .active else { return false }
-        progress.isPaused = true
-        while UIApplication.shared.applicationState != .active {
-            if Task.isCancelled { break }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-        }
-        progress.isPaused = false
-        return true
+        await RouteMapDownload.waitUntilActive(progress)
     }
 
     // MARK: Fotogramas
@@ -614,16 +583,63 @@ final class ReplayVideoRenderer {
     }
 
     /// La marca oficial de Apple Weather (obligatoria si el vídeo muestra su tiempo), versión clara.
-    private static func loadWeatherMark() async -> UIImage? {
+    static func loadWeatherMark() async -> UIImage? {
         guard let attribution = try? await WeatherService.shared.attribution,
               let (data, _) = try? await URLSession.shared.data(from: attribution.combinedMarkDarkURL) else { return nil }
         return UIImage(data: data)
     }
 }
 
+// MARK: - Descarga del mapa del vídeo
+
+/// El mapa de la ruta para el vídeo (satélite y relieve a disco), en paralelo. Con la app fuera sigue
+/// (iOS 26+: tarea continua; antes, el rato extra que da iOS); si se corta, se reintenta al volver (lo
+/// ya descargado se queda). Si termina estando fuera, avisa: el resto necesita la app abierta.
+@MainActor
+enum RouteMapDownload {
+    /// True si el mapa quedó entero. `share`: la parte de la barra de progreso que es la descarga.
+    static func run(job: ReplayVideoRenderer.Job, points: [CLLocationCoordinate2D], progress: ReplayVideoProgress,
+                    live: VideoExportLive, share: Double) async throws -> Bool {
+        let work = BackgroundWork.begin(title: "Vídeo de \(job.title)", subtitle: "Descargando el mapa")
+        var complete = false
+        for _ in 0..<3 {
+            complete = await MapPrefetcher.shared.prefetchRoute(activityId: job.activityId, points: points) { fraction in
+                progress.fraction = fraction * share
+                live.update(phase: .downloading, fraction: progress.fraction, remaining: nil)
+                work.report(fraction)
+            }
+            try Task.checkCancellation()
+            // Sin red, o cortada al salir sin tarea continua: al volver, otra vez
+            if complete || UIApplication.shared.applicationState == .active { break }
+            await waitUntilActive(progress)
+        }
+        work.end(success: complete)
+        progress.fraction = share
+        if UIApplication.shared.applicationState != .active {
+            live.update(phase: .mapReady, fraction: progress.fraction, remaining: nil, force: true)
+            VideoNotices.mapReady(title: job.title)
+        }
+        return complete
+    }
+
+    /// Espera a que la app vuelva a estar activa. True si ha tenido que esperar.
+    @discardableResult
+    static func waitUntilActive(_ progress: ReplayVideoProgress) async -> Bool {
+        guard UIApplication.shared.applicationState != .active else { return false }
+        progress.isPaused = true
+        while UIApplication.shared.applicationState != .active {
+            if Task.isCancelled { break }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        progress.isPaused = false
+        return true
+    }
+}
+
 /// Lo que va encima del mapa en el vídeo, limpio: la marca de Sarrio y las cifras grandes centradas
 /// arriba (como en el vuelo), una sombra muy suave detrás y el crédito del tiempo (obligatorio).
-private struct ReplayVideoOverlay: View {
+/// Se pinta a imágenes (fotograma a fotograma) o en directo sobre el mapa (`LiveVideoOverlay`).
+struct ReplayVideoOverlay: View {
     enum Part { case fixed, counters }
     let plan: ReplayPlan
     let fraction: Double
@@ -762,7 +778,7 @@ struct ReplayVideoScreen: View {
                     .frame(maxHeight: .infinity)
                     .onLongPressGesture { withAnimation(Theme.Motion.spring) { showTimings.toggle() } }
                 if showTimings {
-                    Text(center.renderer?.progress.timings ?? "Ya estaba hecho: al momento")
+                    Text(center.progress?.timings ?? "Ya estaba hecho: al momento")
                         .font(.sarrio(12, .medium).monospacedDigit())
                         .foregroundStyle(Theme.Colors.textSecondary)
                         .multilineTextAlignment(.center)
@@ -774,6 +790,15 @@ struct ReplayVideoScreen: View {
                 Spacer()
                 EmptyStateView(icon: "exclamationmark.triangle", title: "No se pudo crear el vídeo", message: errorMessage)
                 Spacer()
+            } else if let interruption = center.interruption {
+                // La grabación en directo se paró o se cortó: el vuelo sigue cargado, se repite enseguida
+                Spacer()
+                EmptyStateView(icon: "record.circle", title: "Sin grabar", message: "\(interruption) El vuelo ya está cargado: se vuelve a grabar al momento.")
+                Spacer()
+                Button { center.retryRecording() } label: {
+                    Label("Volver a grabar", systemImage: "record.circle")
+                }
+                .buttonStyle(.primary)
             } else if let renderer = center.renderer {
                 // El mapa del vídeo dibujándose, en pequeño: así se ve cómo avanza
                 ReplayVideoMapHost(renderer: renderer)
@@ -781,7 +806,22 @@ struct ReplayVideoScreen: View {
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.hero, style: .continuous))
                     .elevation(.high)
                     .frame(maxHeight: .infinity)
+                if let notice = center.notice {
+                    Text(notice)
+                        .font(.sarrio(13, .medium))
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 ReplayVideoProgressPanel(progress: renderer.progress)
+            } else if let recorder = center.recorder {
+                // En directo: el vuelo se carga sin verse y luego se graba a pantalla completa
+                LivePreparationCard(progress: recorder.progress)
+                    .aspectRatio(aspect, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.hero, style: .continuous))
+                    .elevation(.high)
+                    .frame(maxHeight: .infinity)
+                ReplayVideoProgressPanel(progress: recorder.progress, live: true)
             }
         }
         .padding(Theme.Spacing.m)
@@ -825,9 +865,38 @@ struct ReplayVideoScreen: View {
     }
 }
 
+/// Mientras se prepara la grabación en directo: el vuelo se carga sin verse (se grabará a pantalla
+/// completa), así que aquí solo su aro y qué falta.
+private struct LivePreparationCard: View {
+    let progress: ReplayVideoProgress
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(white: 0.16), Color(white: 0.06)], startPoint: .top, endPoint: .bottom)
+            VStack(spacing: Theme.Spacing.m) {
+                if progress.stage == .ready {
+                    Image(systemName: "record.circle")
+                        .font(.system(size: 40, weight: .light))
+                        .foregroundStyle(Theme.Colors.accent)
+                } else {
+                    ProgressRing(fraction: progress.fraction)
+                        .frame(width: 46, height: 46)
+                }
+                Text(progress.stage == .ready ? "Listo para grabar el vuelo" : "Preparando el vuelo…")
+                    .font(.sarrio(15, .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .multilineTextAlignment(.center)
+            }
+            .padding(Theme.Spacing.l)
+        }
+    }
+}
+
 /// Porcentaje grande, barra fina, qué está pasando y qué se puede hacer mientras.
 private struct ReplayVideoProgressPanel: View {
     let progress: ReplayVideoProgress
+    /// En directo (se graba mientras se ve) o fotograma a fotograma
+    var live = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
@@ -864,8 +933,10 @@ private struct ReplayVideoProgressPanel: View {
         if progress.isPaused { return "En pausa" }
         switch progress.stage {
         case .downloading: return "Descargando el mapa…"
-        case .loading: return "Cargando el mapa…"
+        case .loading: return live ? "Cargando el vuelo…" : "Cargando el mapa…"
         case .joining: return "Terminando…"
+        case .ready: return "Listo para grabar"
+        case .recording: return "Grabando…"
         case .rendering:
             if let remaining = progress.remaining, remaining > 0 {
                 return remaining < 60 ? "Quedan \(Int(remaining.rounded())) s" : "Quedan \(Int((remaining / 60).rounded(.up))) min"
@@ -877,11 +948,18 @@ private struct ReplayVideoProgressPanel: View {
     /// Lo que se puede hacer en cada fase: mientras se descarga, salir o bloquear; mientras se dibuja,
     /// minimizar y seguir en Sarrio (fuera de la app, se pausa: iOS no deja dibujar mapas en segundo plano).
     private var hint: String {
+        let after = live ? "Después se graba el vuelo en directo, con Sarrio abierto (unos 30 s)." : "El vídeo se dibuja después, con Sarrio abierto."
         if progress.stage == .downloading {
             if #available(iOS 26.0, *) {
-                return "Descargando el mapa de la ruta. Puedes salir de Sarrio o bloquear el móvil: la descarga sigue y te avisamos cuando esté listo. El vídeo se dibuja después, con Sarrio abierto."
+                return "Descargando el mapa de la ruta. Puedes salir de Sarrio o bloquear el móvil: la descarga sigue y te avisamos cuando esté listo. \(after)"
             }
-            return "Descargando el mapa de la ruta. Si sales de Sarrio sigue unos segundos y, si no le da tiempo, continúa al volver. El vídeo se dibuja después, con Sarrio abierto."
+            return "Descargando el mapa de la ruta. Si sales de Sarrio sigue unos segundos y, si no le da tiempo, continúa al volver. \(after)"
+        }
+        if live {
+            if progress.stage == .ready {
+                return "iOS te pedirá permiso para grabar la pantalla: el vuelo se graba en directo mientras lo ves, en unos 30 s. Toca la pantalla para pararlo."
+            }
+            return "Cargando el mapa de todo el vuelo para grabarlo sin esperas. Puedes minimizar esta pantalla (⌄) y seguir usando Sarrio: te avisamos para grabar."
         }
         return "Puedes minimizar esta pantalla (⌄) y seguir usando Sarrio mientras se crea. Si sales de la app se pausa y sigue al volver: iOS no deja dibujar el mapa 3D en segundo plano."
     }
@@ -986,6 +1064,42 @@ enum VideoLibrary {
 }
 
 
+// MARK: - Codificador
+
+/// Cómo se codifica el vídeo (fotograma a fotograma y en directo): H.264 a 30 fps, color BT.709.
+enum VideoEncoding {
+    static let framesPerSecond: Int32 = 30
+
+    static func settings(size: CGSize) -> [String: Any] {
+        let fps = Int(framesPerSecond)
+        let pixels = size.width * size.height
+        return [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(size.width),
+            AVVideoHeightKey: Int(size.height),
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: Int(min(40_000_000, max(10_000_000, pixels * 7))),
+                AVVideoExpectedSourceFrameRateKey: fps,
+                AVVideoMaxKeyFrameIntervalKey: fps,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+            ] as [String: Any],
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ],
+        ]
+    }
+
+    /// Full HD con la proporción de la pantalla, en píxeles pares (como pide el codificador).
+    static func size(screen: CGSize, scale screenScale: CGFloat, maxWidth: CGFloat = 1_080) -> (pixels: CGSize, scale: CGFloat) {
+        let scale = min(max(1, screenScale), maxWidth / max(1, screen.width))
+        let width = (screen.width * scale / 2).rounded(.down) * 2
+        let height = (screen.height * scale / 2).rounded(.down) * 2
+        return (CGSize(width: max(2, width), height: max(2, height)), scale)
+    }
+}
+
 // MARK: - Tramos del vídeo
 
 /// Un tramo del vídeo: su archivo y su codificador. Se cierra al salir de la app (iOS apaga el
@@ -1009,25 +1123,7 @@ final class VideoSegment {
         directorAtStart = director
         url = FileManager.default.temporaryDirectory.appendingPathComponent("sarrio-part-\(UUID().uuidString).mp4")
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        let fps = Int(ReplayVideoRenderer.framesPerSecond)
-        let pixels = size.width * size.height
-        let settings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(size.width),
-            AVVideoHeightKey: Int(size.height),
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: Int(min(40_000_000, max(10_000_000, pixels * 7))),
-                AVVideoExpectedSourceFrameRateKey: fps,
-                AVVideoMaxKeyFrameIntervalKey: fps,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-            ] as [String: Any],
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-            ],
-        ]
-        input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input = AVAssetWriterInput(mediaType: .video, outputSettings: VideoEncoding.settings(size: size))
         input.expectsMediaDataInRealTime = false
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
