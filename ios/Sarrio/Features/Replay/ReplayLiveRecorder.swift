@@ -206,10 +206,15 @@ final class ReplayLiveRecorder: NSObject {
         scene.setCamera(timeline.overviewCamera)
         overlay.fraction = 0
         host.bringToFront()
-        // Dos refrescos para que el mapa ya esté delante al empezar
+        // Hasta que la grabación tenga un fotograma con el mapa ya delante (como mucho medio segundo):
+        // es el primero del vídeo, la vista general quieta
+        let shown = CACurrentMediaTime()
         let clock = FrameClock(rate: 60)
         clock.start()
-        await clock.next()
+        for _ in 0..<30 {
+            await clock.next()
+            if let latest = writer.latestFrame, latest > shown + 0.017 { break }
+        }
         await clock.next()
         clock.stop()
         watchInterruptions()
@@ -392,6 +397,7 @@ final class LiveVideoWriter: @unchecked Sendable {
     private var written = 0
     private var notReady = 0
     private var healthState = Health()
+    private var latestTime: Double?
     private(set) var failure: String?
 
     init(size: CGSize) throws {
@@ -448,6 +454,13 @@ final class LiveVideoWriter: @unchecked Sendable {
         return healthState
     }
 
+    /// La hora (de la pantalla) del último fotograma llegado.
+    var latestFrame: Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        return latestTime
+    }
+
     var stats: Stats {
         lock.lock()
         defer { lock.unlock() }
@@ -472,6 +485,7 @@ final class LiveVideoWriter: @unchecked Sendable {
             clockOffset = abs(arrival - stamp) < 1 ? 0 : arrival - stamp
         }
         let time = stamp + (clockOffset ?? 0)
+        latestTime = time
         guard pacer.start != nil else {
             lastBeforeStart = sampleBuffer
             return
