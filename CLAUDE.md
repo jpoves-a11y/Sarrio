@@ -11,7 +11,7 @@ El plan completo por fases está en el README.
   - sin R2: las rutas se guardarán comprimidas en Turso;
   - Mapbox para mapas.
 - **La app nunca accede a Turso directamente:** todo pasa por la API, que aplica la visibilidad (`backend/src/services/visibility.ts`) y las zonas de privacidad (`applyPrivacyZones`).
-- **Rutas:** se guardan en `activity_tracks` como gzip de JSON (`gz-json-v1`). La app las simplifica antes de subirlas (`ActivityUpload`) y el servidor comprueba cada cumbre contra la ruta.
+- **Rutas:** se guardan en `activity_tracks` como gzip de JSON (`gz-json-v1`). La app las simplifica antes de subirlas (`ActivityUpload`) y el servidor comprueba cada cumbre contra la ruta. La misma salida llegada por otra fuente (inicio ±2 min y duración parecida) no se duplica: el servidor devuelve la existente con `created: false`.
 - **Replay 3D:** el motor (`SarrioKit/Replay`: plan, cámara, tiempos, sol) sigue los tiempos y la cámara del replay de KM2 (repo `runna-io`), sin la bandera. Se reproduce en Mapbox (`Features/Replay`) con un CADisplayLink, precargando antes todas las vistas; el tiempo atmosférico sale de WeatherKit y se pinta sobre el cristal (`WetGlassView`).
 - **La detección de cumbres se hace en el iPhone** (`SarrioKit.PeakDetector`). Los picos viajan dentro de la app (`peaks.tsv`, `SarrioKit.PeakBundle`), generados en cada build de TestFlight desde Turso (`backend/scripts/export-peaks-bundle.mjs`). Solo se piden al servidor (`GET /v1/peaks/pack/:cell`) las celdas que la copia no cubre, o todas si `GET /v1/peaks/version` es más nuevo que la copia. Si importas regiones nuevas, añádelas a `BUNDLED_REGIONS` en ese script.
 - **Emblemas y retos:**

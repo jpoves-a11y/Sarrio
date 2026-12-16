@@ -4,13 +4,14 @@ import SarrioKit
 /// Cómo va una sincronización (Apple Health, Polar o una exportación de Strava), para enseñarla en vivo.
 struct SyncProgress: Sendable, Equatable {
     enum Source: String, Sendable {
-        case health, polar, stravaExport
+        case health, polar, stravaExport, files
 
         var title: String {
             switch self {
             case .health: "Apple Health"
             case .polar: "Polar"
             case .stravaExport: "Strava (exportación)"
+            case .files: "tus archivos"
             }
         }
 
@@ -19,6 +20,7 @@ struct SyncProgress: Sendable, Equatable {
             case .health: "heart.fill"
             case .polar: "dot.radiowaves.left.and.right"
             case .stravaExport: "archivebox"
+            case .files: "doc.on.doc"
             }
         }
     }

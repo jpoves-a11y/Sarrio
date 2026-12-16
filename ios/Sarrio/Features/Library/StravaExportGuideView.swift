@@ -3,9 +3,10 @@ import UniformTypeIdentifiers
 
 /// Cómo traer el historial de Strava: el usuario pide la exportación de su cuenta y nos da el ZIP.
 /// Sarrio no se conecta a Strava (su API no deja mostrar los datos a los amigos).
+/// Se abre dentro de «Añadir rutas»; `done` cierra esa hoja cuando empieza la importación.
 struct StravaExportGuideView: View {
+    var done: () -> Void
     @Environment(LibraryStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
     @State private var choosing = false
 
     private let steps: [(icon: String, text: String)] = [
@@ -15,6 +16,12 @@ struct StravaExportGuideView: View {
     ]
 
     var body: some View {
+        ScrollView { content }
+            .background(Theme.Colors.page)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.l) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Trae tu historial de Strava")
@@ -26,7 +33,7 @@ struct StravaExportGuideView: View {
                     .foregroundStyle(Theme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.top, Theme.Spacing.l)
+            .padding(.top, Theme.Spacing.s)
 
             VStack(spacing: 0) {
                 SectionHeader(title: "Cómo conseguirlo")
@@ -56,15 +63,13 @@ struct StravaExportGuideView: View {
                 .foregroundStyle(Theme.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Spacer(minLength: 0)
             Button { choosing = true } label: { Label("Elegir el ZIP", systemImage: "doc.zipper") }
                 .buttonStyle(.primary)
         }
         .padding(Theme.Spacing.m)
-        .background(Theme.Colors.page)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.zip], allowsMultipleSelection: false) { result in
             guard case let .success(urls) = result, let url = urls.first else { return }
-            dismiss()
+            done()
             Task { await store.importStravaExport(at: url) }
         }
     }

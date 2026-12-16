@@ -74,6 +74,32 @@ describe("POST /v1/activities", () => {
     expect(body.ascents).toHaveLength(1);
   });
 
+  it("keeps one outing when it arrives from two sources", async () => {
+    const { request, ana } = await setup();
+    const post = async (extra: Record<string, unknown>) =>
+      (await (await request("POST", "/v1/activities", { token: ana.token, body: upload(extra) })).json()) as any;
+    const health = await post({ source: "healthkit", externalId: "hk-1" });
+    // El GPX de la misma salida (Strava, Garmin…): un minuto de diferencia y casi la misma duración
+    const file = await post({ source: "file", externalId: "file:xyz", startAt: Date.UTC(2026, 6, 14, 5, 1), durationS: 17_900 });
+    expect(file.created).toBe(false);
+    expect(file.activity.id).toBe(health.activity.id);
+    // Sin duración, basta con la hora de inicio
+    const manual = await post({ source: "manual", externalId: "m-1", durationS: undefined });
+    expect(manual.activity.id).toBe(health.activity.id);
+  });
+
+  it("does not merge different outings", async () => {
+    const { request, ana } = await setup();
+    const post = async (extra: Record<string, unknown>) =>
+      (await (await request("POST", "/v1/activities", { token: ana.token, body: upload(extra) })).json()) as any;
+    const morning = await post({ source: "healthkit", externalId: "hk-1" });
+    const afternoon = await post({ source: "file", externalId: "f-2", startAt: Date.UTC(2026, 6, 14, 15) });
+    const shortOne = await post({ source: "file", externalId: "f-3", startAt: Date.UTC(2026, 6, 14, 5, 1), durationS: 3600 });
+    expect(afternoon.created).toBe(true);
+    expect(shortOne.created).toBe(true);
+    expect(new Set([morning.activity.id, afternoon.activity.id, shortOne.activity.id]).size).toBe(3);
+  });
+
   it("validates the payload", async () => {
     const { request, ana } = await setup();
     const bad = async (extra: Record<string, unknown>) =>

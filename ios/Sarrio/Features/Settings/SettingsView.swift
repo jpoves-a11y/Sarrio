@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(SessionStore.self) private var session
     @Environment(LibraryStore.self) private var library
     @State private var confirmDelete = false
+    @State private var addingRoutes = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -24,6 +25,7 @@ struct SettingsView: View {
                     }
                 }
                 SourceRow(icon: "doc", name: "Archivos GPX, FIT y TCX", status: "Disponible")
+                SourceRow(icon: "archivebox", name: "Historial de Strava (ZIP)", status: "Disponible")
                 if library.polarAvailable {
                     Toggle(isOn: Binding(
                         get: { library.polarConnected },
@@ -35,10 +37,11 @@ struct SettingsView: View {
                     SourceRow(icon: "dot.radiowaves.left.and.right", name: "Polar", status: "Pendiente de activar")
                 }
                 SourceRow(icon: "clock", name: "Garmin · Suunto · COROS", status: "En solicitud")
+                Button { addingRoutes = true } label: { Label("Añadir rutas", systemImage: "plus") }
             } header: {
                 Text("Fuentes de datos")
             } footer: {
-                Text("Con Apple Health conectado, los entrenos nuevos con GPS se suben solos, también con la app cerrada. Puedes compartir archivos a Sarrio desde cualquier app.")
+                Text("Con Apple Health conectado, los entrenos nuevos con GPS se suben solos, también con la app cerrada. Toca + en Cumbres para ver todas las formas.")
             }
             Section {
                 PushTestRow()
@@ -68,6 +71,7 @@ struct SettingsView: View {
                 NavigationLink { PrivacyZonesView() } label: { Label("Zonas privadas", systemImage: "eye.slash") }
             }
             Section("Información") {
+                NavigationLink { FAQView() } label: { Label("Preguntas frecuentes", systemImage: "questionmark.circle") }
                 NavigationLink { CreditsView() } label: { Label("Créditos y licencias", systemImage: "info.circle") }
             }
             Section {
@@ -78,6 +82,11 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Ajustes")
+        .sheet(isPresented: $addingRoutes) {
+            AddRoutesView()
+                .presentationDetents([.large])
+                .presentationCornerRadius(Theme.Radius.hero)
+        }
         .task { await library.refreshProviders() }
         .confirmationDialog(
             "¿Eliminar tu cuenta?",

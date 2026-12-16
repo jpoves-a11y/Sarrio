@@ -1,0 +1,119 @@
+import SwiftUI
+
+/// Cómo sacar una salida de otras apps y pasársela a Sarrio con «Compartir».
+struct AppGuidesView: View {
+    struct Guide: Identifiable {
+        var app: String
+        var steps: [String]
+        var note: String?
+        var id: String { app }
+    }
+
+    static let guides: [Guide] = [
+        Guide(app: "Garmin Connect", steps: [
+            "En Safari, entra en connect.garmin.com y abre la actividad.",
+            "Toca ⚙︎ › Exportar a GPX (o Exportar original, el FIT).",
+            "En Descargas, compártelo con Sarrio.",
+        ], note: "Desde la app del iPhone no siempre se puede exportar; la web sí deja."),
+        Guide(app: "Suunto", steps: [
+            "Abre la actividad y toca ⋮.",
+            "Exportar FIT o Exportar GPX, y elige Sarrio.",
+        ], note: nil),
+        Guide(app: "COROS", steps: [
+            "Abre la actividad y toca ⋯ › Exportar.",
+            "Elige FIT o GPX, y luego Sarrio.",
+        ], note: nil),
+        Guide(app: "Wikiloc", steps: [
+            "Abre tu ruta y toca Enviar a tu GPS.",
+            "Enviar ruta como archivo › GPX, y elige Sarrio.",
+        ], note: nil),
+        Guide(app: "Komoot", steps: [
+            "Abre una salida que hayas hecho y toca ⋯.",
+            "Descargar GPX, y compártelo con Sarrio.",
+        ], note: "Komoot puede pedir que tengas desbloqueada la región."),
+        Guide(app: "Polar Flow", steps: [
+            "En flow.polar.com, abre la sesión.",
+            "Exportar › GPX o TCX, y compártelo con Sarrio.",
+        ], note: "Lo de los últimos 30 días llega solo si conectas Polar."),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Spacing.l) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Desde otra app")
+                        .font(.sarrio(24, .semibold))
+                        .foregroundStyle(Theme.Colors.textPrimary)
+                    Text("Abre la salida en tu app, toca Compartir o Exportar y elige Sarrio. Si no aparece, guárdala en Archivos y elígela desde «Elegir archivos».")
+                        .font(.sarrio(15))
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(spacing: 0) {
+                    SectionHeader(title: "Paso a paso")
+                    ForEach(Array(Self.guides.enumerated()), id: \.element.id) { index, guide in
+                        GuideRow(guide: guide).staggeredAppear(index + 1)
+                    }
+                }
+                Text("Los menús de cada app pueden cambiar con sus versiones.")
+                    .font(.sarrio(13))
+                    .foregroundStyle(Theme.Colors.textSecondary)
+            }
+            .padding(Theme.Spacing.m)
+        }
+        .background(Theme.Colors.page)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct GuideRow: View {
+    var guide: AppGuidesView.Guide
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            Button {
+                withAnimation(Theme.Motion.spring) { open.toggle() }
+            } label: {
+                HStack {
+                    Text(guide.app)
+                        .font(.sarrio(17, .semibold))
+                        .foregroundStyle(Theme.Colors.textPrimary)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(Theme.Colors.accent)
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .sensoryFeedback(.selection, trigger: open)
+            if open {
+                VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+                    ForEach(Array(guide.steps.enumerated()), id: \.offset) { index, step in
+                        HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.s) {
+                            Text("\(index + 1)")
+                                .font(.sarrio(15, .bold).monospacedDigit())
+                                .foregroundStyle(Theme.Colors.accent)
+                                .frame(width: 16, alignment: .leading)
+                            Text(step)
+                                .font(.sarrio(15))
+                                .foregroundStyle(Theme.Colors.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if let note = guide.note {
+                        Text(note)
+                            .font(.sarrio(13))
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.vertical, Theme.Spacing.m)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Colors.separator).frame(height: 0.5) }
+    }
+}

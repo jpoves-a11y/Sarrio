@@ -11,8 +11,7 @@ extension UTType {
 /// Biblioteca de cumbres: la cima más alta en 3D, los picos subidos y las actividades recientes.
 struct LibraryView: View {
     @Environment(LibraryStore.self) private var store
-    @State private var importing = false
-    @State private var showingStravaGuide = false
+    @State private var addingRoutes = false
 
     var body: some View {
         @Bindable var store = store
@@ -57,28 +56,13 @@ struct LibraryView: View {
         }
         .animation(Theme.Motion.spring, value: store.isImporting)
         .toolbar {
-            Menu {
-                Button { importing = true } label: { Label("Importar archivo (GPX, FIT, TCX)", systemImage: "doc.badge.plus") }
-                Button { showingStravaGuide = true } label: { Label("Importar exportación de Strava", systemImage: "archivebox") }
-                    .disabled(store.isImportingStravaExport)
-                if store.healthConnected {
-                    Button { Task { await store.syncHealth() } } label: { Label("Sincronizar Apple Health", systemImage: "arrow.triangle.2.circlepath") }
-                }
-                if store.polarConnected {
-                    Button { Task { await store.syncPolar() } } label: { Label("Traer entrenos de Polar", systemImage: "dot.radiowaves.left.and.right") }
-                } else if store.polarAvailable {
-                    Button { Task { await store.connectPolar() } } label: { Label("Conectar Polar", systemImage: "dot.radiowaves.left.and.right") }
-                }
-            } label: {
+            Button { addingRoutes = true } label: {
                 Image(systemName: "plus").fontWeight(.semibold)
             }
-            .accessibilityLabel("Añadir actividad")
+            .accessibilityLabel("Añadir rutas")
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.gpx, .fit, .tcx, .xml, .zip], allowsMultipleSelection: false) { result in
-            if case let .success(urls) = result, let url = urls.first { Task { await store.importFile(at: url) } }
-        }
-        .sheet(isPresented: $showingStravaGuide) {
-            StravaExportGuideView()
+        .sheet(isPresented: $addingRoutes) {
+            AddRoutesView()
                 .presentationDetents([.large])
                 .presentationCornerRadius(Theme.Radius.hero)
         }
@@ -150,7 +134,7 @@ struct LibraryView: View {
             EmptyStateView(
                 icon: "mountain.2",
                 title: "Tu biblioteca de cumbres",
-                message: "Conecta Apple Health o importa un GPX, FIT o TCX y detectaremos las cimas que has pisado."
+                message: "Trae tus salidas y detectaremos las cimas que has pisado."
             )
             .padding(.top, Theme.Spacing.l)
             }
@@ -160,11 +144,12 @@ struct LibraryView: View {
             if store.polarAvailable && !store.polarConnected {
                 PolarConnectCard { Task { await store.connectPolar() } }
             }
-            Button { importing = true } label: { Label("Importar archivo", systemImage: "doc.badge.plus") }
+            Button { addingRoutes = true } label: { Label("Añadir rutas", systemImage: "plus") }
                 .buttonStyle(.secondary)
-            Button { showingStravaGuide = true } label: { Label("Traer mi historial de Strava", systemImage: "archivebox") }
-                .buttonStyle(.secondary)
-                .disabled(store.isImportingStravaExport)
+            Text("Apple Health, tu historial de Strava, archivos GPX o desde otra app.")
+                .font(.sarrio(13))
+                .foregroundStyle(Theme.Colors.textSecondary)
+                .multilineTextAlignment(.center)
         }
     }
 }
@@ -426,6 +411,12 @@ private struct SyncStatusCard: View {
     }
 
     private var title: String {
+        if progress.source == .files {
+            return switch progress.phase {
+            case .searching, .processing: "Importando tus archivos"
+            case .done: "Archivos importados"
+            }
+        }
         if progress.source == .stravaExport {
             return switch progress.phase {
             case .searching: "Abriendo tu exportación de Strava…"
@@ -454,10 +445,11 @@ private struct SyncStatusCard: View {
                 switch progress.source {
                 case .polar: return "Nada nuevo. Polar solo envía lo subido a Flow tras conectar Sarrio"
                 case .stravaExport: return "El ZIP no trae actividades con GPS"
+                case .files: return "No había archivos"
                 case .health: return "No hay entrenos nuevos con GPS"
                 }
             }
-            return "\(progress.newActivities) actividades nuevas de \(progress.total) entrenos"
+            return "\(progress.newActivities) actividades nuevas de \(progress.total) \(progress.source == .files ? "archivos" : "entrenos")"
         }
     }
 

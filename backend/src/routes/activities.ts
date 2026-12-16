@@ -1,4 +1,4 @@
-import { and, desc, eq, lt } from "drizzle-orm";
+import { and, between, desc, eq, lt } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppBindings } from "../env";
@@ -23,12 +23,23 @@ const uploadSources = ["healthkit", "file", "manual", "polar"] as const satisfie
 const SPORT_RE = /^[a-z_]{2,30}$/;
 const MAX_ASCENTS_PER_ACTIVITY = 50;
 
+/** Margen para dar por buena la misma salida llegada por otra fuente (Apple Health y un GPX, p. ej.). */
+const SAME_OUTING_START_MS = 2 * 60 * 1000;
+const SAME_OUTING_DURATION_S = 5 * 60;
+
+/** ¿Duraciones compatibles? Sin una de las dos, basta con la hora de inicio. */
+function similarDuration(a: number | null | undefined, b: number | null | undefined): boolean {
+  if (a == null || b == null) return true;
+  return Math.abs(a - b) <= Math.max(SAME_OUTING_DURATION_S, 0.1 * Math.max(a, b));
+}
+
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const optNum = (v: unknown) => v === undefined || v === null || (isNum(v) && v >= 0);
 
 /**
  * Sube una actividad con su ruta y las cumbres que la app ha detectado.
- * Es idempotente por (usuario, fuente, externalId): repetir la subida devuelve la existente.
+ * Es idempotente por (usuario, fuente, externalId): repetir la subida devuelve la existente. Tampoco
+ * duplica la misma salida llegada por otra fuente (misma hora de inicio, ±2 min, y duración parecida).
  * Cada cumbre se comprueba contra la ruta; las que la ruta no respalda se descartan.
  */
 activitiesRoutes.post("/", bodyLimit({ maxSize: 4 * 1024 * 1024 }), async (c) => {
@@ -73,7 +84,22 @@ activitiesRoutes.post("/", bodyLimit({ maxSize: 4 * 1024 * 1024 }), async (c) =>
     .from(activities)
     .where(and(eq(activities.userId, userId), eq(activities.source, source), eq(activities.externalId, externalId)))
     .get();
-  if (existing) {
+  // La misma salida desde otra fuente: empieza casi a la vez y dura lo mismo
+  const sameOuting =
+    existing ??
+    (
+      await db
+        .select()
+        .from(activities)
+        .where(
+          and(
+            eq(activities.userId, userId),
+            between(activities.startAt, new Date(startAt - SAME_OUTING_START_MS), new Date(startAt + SAME_OUTING_START_MS)),
+          ),
+        )
+    ).find((a) => similarDuration(a.durationS, durationS));
+  if (sameOuting) {
+    const existing = sameOuting;
     return c.json({
       activity: toActivity(existing),
       ascents: await ascentsForActivities(db, [existing.id]),

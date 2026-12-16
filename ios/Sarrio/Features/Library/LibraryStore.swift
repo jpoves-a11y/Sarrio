@@ -139,7 +139,17 @@ final class LibraryStore {
         for archive in pending where SharedInbox.isArchive(archive) {
             if await importStravaExport(at: archive) { SharedInbox.remove(archive) }
         }
-        guard pending.contains(where: { !SharedInbox.isArchive($0) }) else { return }
+        let files = pending.filter { !SharedInbox.isArchive($0) }
+        if files.count > 1 {
+            // Varios a la vez: con la tarjeta de progreso. Los que no se pueden leer se descartan
+            // (y se informa); sin conexión se quedan en la bandeja para la próxima vez
+            if let result = await importBatch(files, fromInbox: true) {
+                files.forEach(SharedInbox.remove)
+                if !result.failures.isEmpty { errorMessage = result.failures.joined(separator: "\n") }
+            }
+            return
+        }
+        guard !files.isEmpty else { return }
         isImporting = true
         defer { isImporting = false }
         let result = await sync.processSharedInbox()
@@ -147,6 +157,40 @@ final class LibraryStore {
         if !result.failures.isEmpty { errorMessage = result.failures.joined(separator: "\n") }
         await load()
     }
+
+    /// Lo elegido en «Añadir rutas › Elegir archivos»: uno (con su hoja de resultado), varios (con la
+    /// tarjeta de progreso) o el ZIP de Strava.
+    func importFiles(_ urls: [URL]) async {
+        for archive in urls where archive.pathExtension.lowercased() == "zip" { await importStravaExport(at: archive) }
+        let files = urls.filter { $0.pathExtension.lowercased() != "zip" }
+        if files.count == 1 {
+            await importFile(at: files[0])
+        } else if files.count > 1, let result = await importBatch(files, fromInbox: false), !result.failures.isEmpty {
+            errorMessage = "No se han podido leer:\n" + result.failures.joined(separator: "\n")
+        }
+    }
+
+    /// `nil` si se ha cortado (sin conexión) o ya había otra tanda en marcha.
+    private func importBatch(_ files: [URL], fromInbox: Bool) async -> (outcomes: [ActivitySync.Outcome], failures: [String])? {
+        guard !isImportingBatch else { return nil }
+        isImportingBatch = true
+        defer { isImportingBatch = false }
+        var result: (outcomes: [ActivitySync.Outcome], failures: [String])?
+        await withBackgroundTime {
+            do {
+                result = try await self.sync.importFiles(files, fromInbox: fromInbox, progress: self.report)
+            } catch {
+                self.clearProgress(of: .files)
+                self.errorMessage = error is URLError
+                    ? "Se ha cortado la conexión. Vuelve a importarlos: lo que ya está subido no se duplica."
+                    : error.localizedDescription
+            }
+        }
+        await load()
+        return result
+    }
+
+    private(set) var isImportingBatch = false
 
     func connectHealth() async {
         do {

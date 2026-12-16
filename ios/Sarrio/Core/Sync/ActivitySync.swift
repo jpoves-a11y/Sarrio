@@ -54,13 +54,53 @@ actor ActivitySync {
         return try await importFile(data: data, name: url.deletingPathExtension().lastPathComponent, fileExtension: url.pathExtension)
     }
 
-    func importFile(data: Data, name: String?, fileExtension: String) async throws -> Outcome {
+    func importFile(data: Data, name: String?, fileExtension: String, bulk: Bool = false) async throws -> Outcome {
         let format = TrackFileFormat(fileExtension: fileExtension) ?? TrackFileFormat(sniffing: data)
         guard let format else { throw SyncError.unsupportedFile(fileExtension) }
         let parsed: ParsedTrack
         do { parsed = try TrackFile.parse(data: data, format: format) } catch TrackParseError.noPoints { throw SyncError.noTrack }
         let title = parsed.name ?? name.flatMap { $0.isEmpty ? nil : $0 }
-        return try await upload(parsed, source: .file, externalId: "file:" + TrackFile.fingerprint(data), title: title)
+        return try await upload(parsed, source: .file, externalId: "file:" + TrackFile.fingerprint(data), title: title, bulk: bulk)
+    }
+
+    /// Varios archivos de golpe (elegidos en Archivos o compartidos), con la tarjeta de progreso.
+    /// Los que no se pueden leer se saltan y se devuelven en `failures`; sin conexión se para.
+    func importFiles(_ urls: [URL], fromInbox: Bool = false, progress report: ProgressHandler? = nil) async throws -> (outcomes: [Outcome], failures: [String]) {
+        var progress = SyncProgress(source: .files)
+        progress.begin(total: urls.count, sports: [])
+        await report?(progress)
+        var outcomes: [Outcome] = []
+        var failures: [String] = []
+        for url in urls {
+            try Task.checkCancellation()
+            let name = fromInbox ? SharedInbox.originalName(of: url) : url.deletingPathExtension().lastPathComponent
+            progress.current = name
+            await report?(progress)
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            var outcome: Outcome?
+            do {
+                let data = try Data(contentsOf: url)
+                outcome = try await importFile(data: data, name: name, fileExtension: url.pathExtension, bulk: true)
+            } catch let error as URLError {
+                throw error
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                failures.append("\(name): \(error.localizedDescription)")
+            }
+            if let outcome {
+                outcomes.append(outcome)
+                progress.bySport[outcome.activity.sport, default: 0] += 1
+            }
+            progress.finishItem(outcome)
+            await report?(progress)
+        }
+        progress.phase = .done
+        progress.current = nil
+        await report?(progress)
+        if outcomes.contains(where: \.isNew) { notifyChange() }
+        return (outcomes, failures)
     }
 
     /// Procesa lo que haya dejado la Share Extension. Los archivos que fallan se descartan (y se informa).
