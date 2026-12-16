@@ -53,17 +53,21 @@ enum TerrainTileStore {
     }
 
     /// Solo el relieve cercano (unos 30 m por píxel) en un radio: para el perfil de una ruta trazada.
-    static func model(around lat: Double, lon: Double, radius: Double) async -> ElevationModel {
+    /// `progress` cuenta las teselas listas de las que hacen falta.
+    static func model(around lat: Double, lon: Double, radius: Double,
+                      progress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil) async -> ElevationModel {
         let keys = WebMercator.tiles(around: lat, lon: lon, radius: radius, zoom: nearZoom)
         var tiles: [ElevationTile] = []
         await withTaskGroup(of: ElevationTile?.self) { group in
-            var index = 0
+            var index = 0, done = 0
             while index < min(6, keys.count) {
                 let key = keys[index]
                 group.addTask { await tile(zoom: nearZoom, x: key.x, y: key.y) }
                 index += 1
             }
             while let result = await group.next() {
+                done += 1
+                progress?(done, keys.count)
                 if let result { tiles.append(result) }
                 if index < keys.count {
                     let key = keys[index]

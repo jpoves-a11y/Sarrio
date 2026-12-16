@@ -54,10 +54,15 @@ struct RouteDesignerView: View {
 
                 VStack(spacing: Theme.Spacing.s) {
                     topBar(model)
+                    if case let .loading(loading) = model.status {
+                        DesignerLoadingCard(loading: loading)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                     if let place = model.selectedPlace { placeCard(place, model) }
                 }
                 .padding(.horizontal, Theme.Spacing.m)
                 .animation(Theme.Motion.spring, value: model.selectedPlace?.id)
+                .animation(Theme.Motion.spring, value: model.isLoading)
             }
         }
         .task {
@@ -127,15 +132,9 @@ struct RouteDesignerView: View {
 
     @ViewBuilder private func statusChip(_ model: RouteDesignerModel) -> some View {
         switch model.status {
-        case let .loading(text):
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text(text).font(.sarrio(13, .medium)).foregroundStyle(Theme.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Theme.Colors.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
-            .elevation(.medium)
+        case .loading:
+            // Lo cuenta la tarjeta de progreso, debajo
+            EmptyView()
         case .failed:
             Button { model.retry() } label: {
                 Label("Reintentar", systemImage: "arrow.clockwise")

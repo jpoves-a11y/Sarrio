@@ -11,7 +11,7 @@ import SwiftUI
 final class RouteDesignerModel {
     enum Status: Equatable {
         case idle
-        case loading(String)
+        case loading(DesignerLoading)
         case failed(String)
     }
 
@@ -64,6 +64,10 @@ final class RouteDesignerModel {
     private var loadedPeaksAround: GeoPoint?
     private var startsTarget: GeoPoint?
     private var trackDistances: [Double] = []
+    /// La carga de zona en marcha (una a la vez).
+    private var areaTask: Task<Void, Never>?
+    /// Donde se paró el mapa por última vez (para reintentar sin puntos).
+    private var lastCameraPoint: GeoPoint?
     /// Lo último guardado (o lo que se abrió), para avisar antes de perder cambios.
     private var savedDesign = RouteDesign()
 
@@ -142,6 +146,7 @@ final class RouteDesignerModel {
     /// antes de empezar). Muy alejado, nada.
     func cameraIdle(at point: GeoPoint, zoom: Double) async {
         guard zoom >= 10.5 else { return }
+        lastCameraPoint = point
         await loadPeaks(around: point)
         if design.waypoints.isEmpty, !isLoading { await ensureArea(for: [point]) }
     }
@@ -379,9 +384,21 @@ final class RouteDesignerModel {
 
     // MARK: - Zona
 
-    /// Descarga la zona si los puntos se salen de la que hay (hasta unos 38 km de lado).
+    /// Descarga la zona si los puntos se salen de la que hay (hasta unos 38 km de lado). Una carga a la
+    /// vez: si hay otra en marcha, se espera y después se mira si aún falta algo.
     private func ensureArea(for points: [GeoPoint]) async {
+        while let running = areaTask { await running.value }
         if await engine.covers(points, margin: 400) { return }
+        if areaTask != nil { return await ensureArea(for: points) }
+        let task = Task { @MainActor in
+            await self.loadArea(for: points)
+            self.areaTask = nil
+        }
+        areaTask = task
+        await task.value
+    }
+
+    private func loadArea(for points: [GeoPoint]) async {
         guard let needed = DesignerEngine.Bounds.around(points, margin: points.count == 1 ? 5_000 : 3_000) else { return }
         var area = needed
         if let current = await engine.bounds, current.union(needed).span <= 0.34 { area = current.union(needed) }
@@ -389,9 +406,15 @@ final class RouteDesignerModel {
             status = .failed("La ruta abarca demasiada zona (más de unos 40 km). Acerca los puntos.")
             return
         }
-        status = .loading("Descargando los senderos de OpenStreetMap…")
+        status = .loading(.starting)
         do {
-            overlay = try await engine.load(area) { [weak self] phase in self?.status = .loading(phase) }
+            overlay = try await engine.load(area) { [weak self] phase in
+                Task { @MainActor in
+                    // Un aviso que llega tarde no vuelve a poner «cargando»
+                    guard let self, self.isLoading else { return }
+                    self.status = .loading(phase)
+                }
+            }
             overlayVersion += 1
             status = .idle
             startsTarget = nil
@@ -403,7 +426,13 @@ final class RouteDesignerModel {
 
     func retry() {
         status = .idle
-        afterChange()
+        if design.waypoints.isEmpty {
+            // Aún sin ruta: la zona que se estaba mirando
+            let point = lastCameraPoint ?? GeoPoint(lat: center.latitude, lon: center.longitude)
+            Task { await ensureArea(for: [point]) }
+        } else {
+            afterChange()
+        }
     }
 
     // MARK: - Guardar

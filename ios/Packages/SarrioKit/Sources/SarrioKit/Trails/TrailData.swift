@@ -291,24 +291,77 @@ public enum OverpassTrails {
     /// Todo lo de una zona en una sola consulta: caminos con sus etiquetas, rutas señalizadas,
     /// aparcamientos y salidas, fuentes, refugios y miradores.
     public static func query(south: Double, west: Double, north: Double, east: Double) -> String {
-        let box = String(format: "%.5f,%.5f,%.5f,%.5f", south, west, north, east)
+        query(boxes: [TrailBox(south: south, west: west, north: north, east: east)])
+    }
+
+    /// Lo de varias cajas en una sola consulta (cada consulta espera turno en el servidor).
+    ///
+    /// Empieza con tres recuentos (caminos, sus nodos y rutas señalizadas) para saber, con los primeros
+    /// bytes, cuánto va a ocupar la respuesta (`expectedSize(prefix:)`). Deja fuera las aceras, los
+    /// pasos de cebra y los accesos a garajes y aparcamientos: en los pueblos son muchos y no hacen falta
+    /// (las calles ya están).
+    public static func query(boxes: [TrailBox]) -> String {
+        let highways = "path|footway|track|bridleway|steps|pedestrian|living_street|cycleway|residential|unclassified|service|tertiary|via_ferrata"
+        let way = #"way["highway"~"^(\#(highways))$"]["footway"!~"^(sidewalk|crossing|traffic_island)$"]["service"!~"^(parking_aisle|driveway|drive-through|emergency_access)$"]"#
+        let placeFilters = [
+            #"nwr["amenity"="parking"]"#,
+            #"node["highway"="trailhead"]"#,
+            #"node["natural"="spring"]"#,
+            #"node["amenity"="drinking_water"]"#,
+            #"nwr["tourism"~"^(alpine_hut|wilderness_hut)$"]"#,
+            #"nwr["amenity"="shelter"]"#,
+            #"node["tourism"="viewpoint"]"#,
+        ]
+        let ways = boxes.map { "  \(way)(\($0.overpass));" }.joined(separator: "\n")
+        let routes = boxes.map { #"  rel["route"="hiking"]"# + "(\($0.overpass));" }.joined(separator: "\n")
+        let places = boxes.flatMap { box in placeFilters.map { "  \($0)(\(box.overpass));" } }.joined(separator: "\n")
         return """
-        [out:json][timeout:90];
-        way["highway"~"^(path|footway|track|bridleway|steps|pedestrian|living_street|cycleway|residential|unclassified|service|tertiary|via_ferrata)$"](\(box));
-        out body geom qt;
+        [out:json][timeout:90][maxsize:268435456];
         (
-          nwr["amenity"="parking"](\(box));
-          node["highway"="trailhead"](\(box));
-          node["natural"="spring"](\(box));
-          node["amenity"="drinking_water"](\(box));
-          nwr["tourism"~"^(alpine_hut|wilderness_hut)$"](\(box));
-          nwr["amenity"="shelter"](\(box));
-          node["tourism"="viewpoint"](\(box));
+        \(ways)
+        )->.w;
+        node(w.w)->.n;
+        (
+        \(routes)
+        )->.r;
+        .w out count;
+        .n out count;
+        .r out count;
+        .w out body geom qt;
+        (
+        \(places)
         );
         out center qt;
-        rel["route"="hiking"](\(box));
-        out body qt;
+        .r out body qt;
         """
+    }
+
+    /// Lo que va a ocupar la respuesta (en bytes), con los recuentos que la consulta pone al principio:
+    /// cada nodo de un camino ocupa unos 68 bytes (su número y sus coordenadas), cada camino unos 300
+    /// (cabecera y etiquetas) y cada ruta señalizada unos 5 KB (sus tramos). Con respuestas reales del
+    /// Moncayo se pasa un 1-7 %: mejor eso que quedarse corto (la barra llegaría al final antes de
+    /// tiempo). nil hasta que llegan los tres recuentos.
+    public static func expectedSize(prefix: Data) -> Int64? {
+        let text = String(decoding: prefix.prefix(16_384), as: UTF8.self)
+        // Los tres recuentos completos: el tercero, hasta su «total»
+        var counts: [Substring] = []
+        var rest = text[...]
+        while counts.count < 3, let found = rest.range(of: #""type": "count""#) {
+            let after = rest[found.upperBound...]
+            guard let total = after.range(of: #""total""#), let close = after[total.upperBound...].firstIndex(of: "}") else { return nil }
+            counts.append(after[..<close])
+            rest = after[close...]
+        }
+        guard counts.count == 3 else { return nil }
+        func largest(_ key: String) -> Int64 {
+            counts.compactMap { block -> Int64? in
+                guard let range = block.range(of: "\"\(key)\"") else { return nil }
+                let digits = block[range.upperBound...].drop { !$0.isNumber }.prefix { $0.isNumber }
+                return Int64(digits)
+            }.max() ?? 0
+        }
+        let nodes = largest("nodes"), ways = largest("ways"), relations = largest("relations")
+        return nodes * 68 + ways * 300 + relations * 5_000 + 12_000
     }
 
     public enum Error: Swift.Error, Equatable {
@@ -340,8 +393,9 @@ public enum OverpassTrails {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data), let elements = payload.elements else {
             throw Error.invalid
         }
-        // Overpass avisa de los fallos (tiempo agotado, memoria) en `remark`, a veces sin elementos
-        if let remark = payload.remark, remark.contains("error"), elements.isEmpty { throw Error.server(remark) }
+        // Overpass avisa de los fallos (tiempo agotado, memoria) en `remark`: lo que haya llegado está a
+        // medias y no sirve (ni se guarda)
+        if let remark = payload.remark, remark.contains("error") { throw Error.server(remark) }
         var ways: [TrailWay] = []
         var routes: [MarkedRoute] = []
         var places: [TrailPlace] = []

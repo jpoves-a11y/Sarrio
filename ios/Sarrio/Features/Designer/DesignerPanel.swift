@@ -126,7 +126,7 @@ struct DesignerPanel: View {
     }
 
     private var guidance: String {
-        if model.isLoading { return "Descargando los senderos de la zona…" }
+        if model.isLoading { return "Cargando los senderos de la zona: arriba ves cómo va." }
         if case let .failed(message) = model.status { return message }
         if model.design.waypoints.isEmpty { return "Toca el mapa donde sales o la bandera de una cima." }
         if !model.hasStart { return "¿Desde dónde sales? Toca el mapa o elige una salida." }

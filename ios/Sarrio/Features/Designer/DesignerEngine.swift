@@ -11,6 +11,14 @@ struct TrailOverlay: Sendable {
     var places: [TrailPlace]
 }
 
+/// Lo que se está haciendo al cargar una zona, para la tarjeta de progreso.
+enum DesignerLoading: Sendable, Equatable {
+    case starting
+    case trails(TrailDownloadProgress)
+    case relief(done: Int, total: Int)
+    case network
+}
+
 /// El resultado de calcular un diseño: la ruta, su análisis y las ideas para mejorarla.
 struct DesignResult: Sendable {
     var route: DesignedRoute
@@ -59,20 +67,26 @@ actor DesignerEngine {
         return points.allSatisfy { bounds.contains($0, margin: margin) }
     }
 
-    /// Descarga y monta la zona. `phase` cuenta lo que se está haciendo.
-    func load(_ area: Bounds, phase: @escaping @MainActor @Sendable (String) -> Void) async throws -> TrailOverlay {
-        await phase("Descargando los senderos de OpenStreetMap…")
-        let data = try await TrailDataService.trails(south: area.south, west: area.west, north: area.north, east: area.east)
-        await phase("Leyendo el relieve…")
-        let center = area.center
-        let radius = Geo.distance(area.south, area.west, area.north, area.east) / 2 + 1_000
-        let terrain = await TerrainTileStore.model(around: center.lat, lon: center.lon, radius: radius)
-        await phase("Preparando la red de senderos…")
+    /// Descarga y monta la zona. `phase` cuenta lo que se está haciendo (llega desde cualquier hilo).
+    func load(_ area: Bounds, phase: @escaping @Sendable (DesignerLoading) -> Void) async throws -> TrailOverlay {
+        let box = TrailBox(south: area.south, west: area.west, north: area.north, east: area.east)
+        let data = try await TrailDataService.trails(in: box) { phase(.trails($0)) }
+        // Los senderos llegan por teselas enteras: la zona cargada es la de las teselas
+        let tiles = TrailTile.covering(box).map(\.box)
+        let loaded = tiles.dropFirst().reduce(tiles.first ?? box) { $0.union($1) }
+        let snapped = Bounds(south: loaded.south, west: loaded.west, north: loaded.north, east: loaded.east)
+        phase(.relief(done: 0, total: 0))
+        let center = snapped.center
+        let radius = Geo.distance(snapped.south, snapped.west, snapped.north, snapped.east) / 2 + 500
+        let terrain = await TerrainTileStore.model(around: center.lat, lon: center.lon, radius: radius) { done, total in
+            phase(.relief(done: done, total: total))
+        }
+        phase(.network)
         let network = TrailNetwork(data: data) { terrain.elevation(lat: $0, lon: $1) }
         self.data = data
         self.terrain = terrain
         designer = RouteDesigner(network: network)
-        bounds = area
+        bounds = snapped
         return Self.overlay(data)
     }
 
