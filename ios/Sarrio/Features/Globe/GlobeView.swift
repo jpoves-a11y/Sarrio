@@ -11,6 +11,8 @@ struct GlobeView: View {
     @State private var query = ""
     @State private var results: [Peak] = []
     @State private var searching = false
+    /// «Picos a la vista»: la cámara con los nombres de los picos que tienes delante.
+    @State private var showsPeakFinder = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -28,6 +30,16 @@ struct GlobeView: View {
                     HStack {
                         summaryPill
                         Spacer()
+                        // «Picos a la vista»: una lupa con montes dentro
+                        Button { showsPeakFinder = true } label: {
+                            PeakLensIcon(lineWidth: 1.4)
+                                .frame(width: 23, height: 23)
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+                                .frame(width: 40, height: 40)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Picos a la vista")
                         if selected != nil || !library.peakGroups.isEmpty {
                             Button {
                                 withAnimation(Theme.Motion.spring) { selected = nil }
@@ -69,6 +81,7 @@ struct GlobeView: View {
             .animation(Theme.Motion.spring, value: searchFocused)
         }
         .toolbar(.hidden, for: .navigationBar)
+        .fullScreenCover(isPresented: $showsPeakFinder) { PeakFinderView() }
         .task { if library.library == nil { await library.load() } }
         .task(id: query) { await search() }
     }
@@ -187,7 +200,7 @@ struct PeakFlyCard: View {
     var body: some View {
         Card(padding: Theme.Spacing.m, elevation: .high) {
             HStack(alignment: .top, spacing: Theme.Spacing.m) {
-                PeakBadge(count: selection.group?.ascents.count ?? 0, size: 48)
+                PeakBadge(count: selection.group?.ascents.count ?? 0, size: 48, ele: peak.ele)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(peak.displayName)
                         .font(.sarrio(20, .semibold))

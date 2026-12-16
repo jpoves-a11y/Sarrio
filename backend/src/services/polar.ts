@@ -94,7 +94,18 @@ export async function listExercises(fetcher: Fetch, token: string): Promise<Pola
   if (res.status === 204) return [];
   if (!res.ok) throw new PolarError(`exercises failed (${res.status})`, res.status);
   const list = (await res.json()) as Record<string, unknown>[];
-  return list.map((e) => ({
+  return list.map(toExercise);
+}
+
+/** Un entreno (el que avisa el webhook). */
+export async function getExercise(fetcher: Fetch, token: string, id: string): Promise<PolarExercise> {
+  const res = await fetcher(`${POLAR_API}/exercises/${encodeURIComponent(id)}`, { headers: { ...auth(token), Accept: "application/json" } });
+  if (!res.ok) throw new PolarError(`exercise failed (${res.status})`, res.status);
+  return toExercise((await res.json()) as Record<string, unknown>);
+}
+
+function toExercise(e: Record<string, unknown>): PolarExercise {
+  return {
     id: String(e.id),
     startTime: String(e.start_time ?? e["start-time"] ?? ""),
     // AccessLink usa a veces guiones (start-time, has-route): se aceptan ambas formas
@@ -105,7 +116,90 @@ export async function listExercises(fetcher: Fetch, token: string): Promise<Pola
     detailedSport:
       typeof e.detailed_sport_info === "string" ? e.detailed_sport_info : typeof e["detailed-sport-info"] === "string" ? (e["detailed-sport-info"] as string) : null,
     hasRoute: e.has_route === true || e["has-route"] === true,
+  };
+}
+
+/** Deportes de Polar que la app sube aunque no tengan ruta (como `SportType(polarSport:).isMountain`). */
+export function isMountainSport(sport: string | null): boolean {
+  const s = (sport ?? "").toUpperCase();
+  return ["TRAIL", "HIK", "TREK", "MOUNTAINEER", "ALPIN", "BACKCOUNTRY", "SKI_TOUR", "TOURING", "SNOWSHOE", "CLIMB"].some((k) =>
+    s.includes(k),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Webhook: Polar avisa en cuanto un entreno llega a Polar Flow (evento EXERCISE).
+// Hay uno por app de AccessLink y se gestiona con las credenciales del cliente (Basic).
+// ---------------------------------------------------------------------------
+
+export interface PolarWebhook {
+  id: string;
+  url: string;
+  events: string[];
+  active: boolean;
+}
+
+const basic = (config: Pick<PolarConfig, "clientId" | "clientSecret">) => ({
+  Authorization: `Basic ${btoa(`${config.clientId}:${config.clientSecret}`)}`,
+  Accept: "application/json",
+});
+
+const unwrap = (body: unknown) => (body && typeof body === "object" && "data" in body ? (body as { data: unknown }).data : body);
+
+/** Crea el webhook. Polar manda antes un PING a la URL, que tiene que responder 200. */
+export async function createWebhook(fetcher: Fetch, config: Pick<PolarConfig, "clientId" | "clientSecret">, url: string) {
+  const res = await fetcher(`${POLAR_API}/webhooks`, {
+    method: "POST",
+    headers: { ...basic(config), "Content-Type": "application/json" },
+    body: JSON.stringify({ events: ["EXERCISE"], url }),
+  });
+  if (!res.ok) throw new PolarError(`create webhook failed (${res.status})`, res.status);
+  const data = unwrap(await res.json()) as Record<string, unknown>;
+  const secret = data.signature_secret_key;
+  if (typeof secret !== "string" || data.id == null) throw new PolarError("webhook response without signature_secret_key", 502);
+  return { id: String(data.id), secret };
+}
+
+export async function listWebhooks(fetcher: Fetch, config: Pick<PolarConfig, "clientId" | "clientSecret">): Promise<PolarWebhook[]> {
+  const res = await fetcher(`${POLAR_API}/webhooks`, { headers: basic(config) });
+  if (res.status === 204 || res.status === 404) return [];
+  if (!res.ok) throw new PolarError(`list webhooks failed (${res.status})`, res.status);
+  const data = unwrap(await res.json());
+  const list = Array.isArray(data) ? data : data ? [data] : [];
+  return (list as Record<string, unknown>[]).map((w) => ({
+    id: String(w.id),
+    url: String(w.url ?? ""),
+    events: Array.isArray(w.events) ? w.events.map(String) : [],
+    active: w.active !== false,
   }));
+}
+
+export async function deleteWebhook(fetcher: Fetch, config: Pick<PolarConfig, "clientId" | "clientSecret">, id: string) {
+  const res = await fetcher(`${POLAR_API}/webhooks/${encodeURIComponent(id)}`, { method: "DELETE", headers: basic(config) });
+  if (!res.ok && res.status !== 404) throw new PolarError(`delete webhook failed (${res.status})`, res.status);
+}
+
+/** Polar desactiva el webhook si la URL falla durante días; esto lo vuelve a activar. */
+export async function activateWebhook(fetcher: Fetch, config: Pick<PolarConfig, "clientId" | "clientSecret">) {
+  const res = await fetcher(`${POLAR_API}/webhooks/activate`, { method: "POST", headers: basic(config) });
+  if (!res.ok) throw new PolarError(`activate webhook failed (${res.status})`, res.status);
+}
+
+/** Firma de Polar (`Polar-Webhook-Signature`): HMAC-SHA256 del cuerpo con la clave del webhook, en hex. */
+export async function webhookSignature(secret: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)));
+  return [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function verifyWebhookSignature(secret: string, body: string, signature: string | undefined): Promise<boolean> {
+  if (!signature) return false;
+  const expected = await webhookSignature(secret, body);
+  const given = signature.trim().toLowerCase();
+  if (given.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ given.charCodeAt(i);
+  return diff === 0;
 }
 
 /** El entreno en FIT (incluye la ruta GPS si la tiene). */

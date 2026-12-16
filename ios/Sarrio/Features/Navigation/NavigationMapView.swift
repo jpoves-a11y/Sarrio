@@ -10,6 +10,10 @@ enum NavigationMapStyle: String, CaseIterable {
     case satellite, outdoors
 
     var uri: StyleURI { self == .satellite ? .standardSatellite : .outdoors }
+    /// El aspecto de `MapDecor` que le corresponde (relieve, sombreado y atmósfera).
+    var look: MapLook { self == .satellite ? .satellite : .topo }
+    /// El de Ajustes del mapa: topográfico → senderos; satélite o relieve → satélite.
+    static var preferred: NavigationMapStyle { MapLook.current == .topo ? .outdoors : .satellite }
     var title: String { self == .satellite ? "Satélite" : "Senderos" }
     var icon: String { self == .satellite ? "globe.europe.africa" : "map" }
     var next: NavigationMapStyle { self == .satellite ? .outdoors : .satellite }
@@ -89,8 +93,7 @@ struct NavigationMapView: UIViewRepresentable {
                 MainActor.assumeIsolated {
                     guard let self, let mapView, self.mapView === mapView else { return }
                     let map = mapView.mapboxMap!
-                    ReplayScene.addTerrain(to: map)
-                    if style == .satellite { ReplayScene.addRealism(to: map) }
+                    MapDecor.prepare(map, look: style.look, detail: true)
                     self.addRoute(to: map)
                     for peak in peaks {
                         let flag = SummitFlagView(name: peak.displayName, elevation: peak.ele, planted: true)

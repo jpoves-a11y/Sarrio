@@ -12,21 +12,18 @@ struct PeakGroup: Identifiable, Hashable {
     var lastAscent: Date { ascents.first?.summitedAt ?? .distantPast }
 }
 
+/// Una fila de un estante de «Tus picos»: lo que se ve (por año, solo las ascensiones de ese año) y
+/// el pico con todas sus ascensiones (para su ficha).
+struct PeakShelfRow: Identifiable {
+    var shown: PeakGroup
+    var full: PeakGroup
+    var id: Int64 { full.id }
+}
+
 /// Estado de la pestaña Cumbres: biblioteca, actividades recientes e importación.
 @MainActor
 @Observable
 final class LibraryStore {
-    enum SortOrder: String, CaseIterable, Identifiable {
-        case recent, altitude, name
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .recent: "Más recientes"
-            case .altitude: "Más altas"
-            case .name: "Nombre"
-            }
-        }
-    }
 
     private(set) var library: Library?
     private(set) var activities: [Activity] = []
@@ -36,7 +33,13 @@ final class LibraryStore {
     var errorMessage: String?
     /// Resultado de la última importación manual, para enseñarlo en una hoja.
     var lastImport: ActivitySync.Outcome?
-    var sortOrder: SortOrder = .recent
+    /// Cómo se agrupan y se ordenan los estantes de «Tus picos» (se guarda).
+    var grouping = PeakShelves.Grouping(rawValue: UserDefaults.standard.string(forKey: "library.grouping") ?? "") ?? .range {
+        didSet { UserDefaults.standard.set(grouping.rawValue, forKey: "library.grouping") }
+    }
+    var shelfOrder = PeakShelves.Order(rawValue: UserDefaults.standard.string(forKey: "library.order") ?? "") ?? .altitude {
+        didSet { UserDefaults.standard.set(shelfOrder.rawValue, forKey: "library.order") }
+    }
 
     private let api: APIClient
     let sync: ActivitySync
@@ -58,16 +61,33 @@ final class LibraryStore {
 
     private(set) var healthConnected: Bool
 
+    /// Cada pico subido con sus ascensiones, el más reciente primero.
     var peakGroups: [PeakGroup] {
         let grouped = Dictionary(grouping: library?.ascents ?? [], by: \.peak.id)
         let groups = grouped.values.compactMap { list -> PeakGroup? in
             let sorted = list.sorted { $0.summitedAt > $1.summitedAt }
             return sorted.first.map { PeakGroup(peak: $0.peak, ascents: sorted) }
         }
-        switch sortOrder {
-        case .recent: return groups.sorted { $0.lastAscent > $1.lastAscent }
-        case .altitude: return groups.sorted { ($0.peak.ele ?? 0) > ($1.peak.ele ?? 0) }
-        case .name: return groups.sorted { $0.peak.displayName.localizedStandardCompare($1.peak.displayName) == .orderedAscending }
+        return groups.sorted { $0.lastAscent > $1.lastAscent }
+    }
+
+    /// Los estantes de «Tus picos» (por cordillera, altitud o año: `SarrioKit.PeakShelves`).
+    var peakShelves: [(shelf: PeakShelves.Shelf, rows: [PeakShelfRow])] {
+        let groups = peakGroups
+        let byId = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let items = groups.map { group in
+            PeakShelves.Item(id: group.id, name: group.peak.displayName, ele: group.peak.ele, range: group.peak.range,
+                             lat: group.peak.lat, lon: group.peak.lon, ascents: group.ascents.map(\.summitedAt))
+        }
+        return PeakShelves.shelves(items, by: grouping, order: shelfOrder).map { shelf in
+            let rows = shelf.items.compactMap { item -> PeakShelfRow? in
+                guard let full = byId[item.id] else { return nil }
+                let dates = Set(item.ascents)
+                var shown = full
+                shown.ascents = full.ascents.filter { dates.contains($0.summitedAt) }
+                return PeakShelfRow(shown: shown, full: full)
+            }
+            return (shelf: shelf, rows: rows)
         }
     }
 
@@ -354,8 +374,12 @@ final class LibraryStore {
         }
     }
 
-    func syncPolar() async {
-        guard polarConnected else { return }
+    /// Devuelve cuántas salidas nuevas ha subido.
+    @discardableResult
+    func syncPolar() async -> Int {
+        // Al arrancar aún no se sabe si Polar está conectado (llega con `load()`): se pregunta antes
+        if !polarConnected { await refreshProviders() }
+        guard polarConnected, !isSyncingPolar else { return 0 }
         isSyncingPolar = true
         defer { isSyncingPolar = false }
         var outcomes: [ActivitySync.Outcome] = []
@@ -377,12 +401,19 @@ final class LibraryStore {
             }
         }
         await load()
+        // Sin la app delante (la despertó el aviso de Polar o una tarea de fondo): una notificación
+        let added = outcomes.filter(\.isNew).count
+        guard UIApplication.shared.applicationState == .active else {
+            OutingNotifier.post(outcomes)
+            return added
+        }
         // Como al importar un archivo: la ficha de la salida nueva. Con cumbres ya salta la celebración;
         // sin ellas, la ficha de la más reciente
-        if UIApplication.shared.applicationState == .active, !outcomes.contains(where: Self.celebrated),
+        if !outcomes.contains(where: Self.celebrated),
            let latest = outcomes.filter({ $0.isNew }).max(by: { $0.activity.startAt < $1.activity.startAt }) {
             lastImport = latest
         }
+        return added
     }
 
     func disconnectPolar() async {

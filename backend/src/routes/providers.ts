@@ -14,7 +14,9 @@ import {
   PolarError,
   registerUser,
   type PolarConfig,
+  verifyWebhookSignature,
 } from "../services/polar";
+import { handleExerciseEvent, webhookSecret } from "../services/polarWebhook";
 
 /**
  * Conexiones con proveedores. De momento Polar AccessLink:
@@ -182,6 +184,39 @@ providersRoutes.get("/polar/exercises/:id/fit", requireAuth, async (c) => {
   } catch (err) {
     return handlePolarError(c, err);
   }
+});
+
+/**
+ * Webhook de Polar (sin sesión: lo llama Polar). PING al crearlo; EXERCISE cuando un entreno llega a
+ * Polar Flow. Los avisos van firmados (`Polar-Webhook-Signature`) con la clave del webhook.
+ */
+providersRoutes.post("/polar/webhook", async (c) => {
+  const raw = await c.req.text();
+  let body: Record<string, unknown>;
+  try {
+    body = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return c.json({ error: "invalid_body" }, 400);
+  }
+  const event = String(body.event ?? c.req.header("Polar-Webhook-Event") ?? "").toUpperCase();
+  // El PING llega mientras se crea el webhook, antes de tener la clave
+  if (event === "PING") return c.body(null, 200);
+
+  const secret = await webhookSecret(c.env, c.var.db);
+  if (!secret || !(await verifyWebhookSignature(secret, raw, c.req.header("Polar-Webhook-Signature")))) {
+    return c.json({ error: "invalid_signature" }, 401);
+  }
+  if (event !== "EXERCISE" || body.user_id == null || body.entity_id == null) return c.body(null, 200);
+
+  const result = await handleExerciseEvent(
+    c.env,
+    c.var.db,
+    fetcher(c),
+    { polarUserId: String(body.user_id), exerciseId: String(body.entity_id) },
+    (userId, data) => c.var.push.wake(userId, data),
+  );
+  console.log(`polar webhook: ${result}`);
+  return c.body(null, 200);
 });
 
 /** Desconectar: se da de baja al usuario en AccessLink y se borra el token. Las actividades se quedan. */

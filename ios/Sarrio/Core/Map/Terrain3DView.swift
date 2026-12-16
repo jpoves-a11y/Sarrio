@@ -4,7 +4,7 @@ import SarrioKit
 import SwiftUI
 import UIKit
 
-/// Relieve 3D real (Mapbox Standard Satellite con terreno) con la ruta y las cumbres encima.
+/// Relieve 3D real (el mapa elegido en Ajustes del mapa, con terreno) con la ruta y las cumbres encima.
 ///
 /// Nunca se ve a medio cargar: tras una cortina, el mapa carga en detalle la vista desde cuatro
 /// ángulos de la órbita (como el replay, con `MapLoadState`) y solo entonces aparece y gira.
@@ -29,13 +29,21 @@ struct Terrain3DView: UIViewRepresentable {
     /// celebración de cumbres decide el momento). Espera más por cada vista (máxima resolución).
     var holdFlags = false
     var plantToken = 0
+    /// Nombre y altitud junto a cada banderilla (en la celebración, no: ya van en grande debajo).
+    var flagLabels = true
+    /// Pendiente de cada tramo de `segments` (vacío: la ruta en el color de acento).
+    var slopes: [[SlopeStop]] = []
+    /// Picos de alrededor, con su nombre.
+    var surroundings: [Peak] = []
+    /// Rumbo desde el que se mira al empezar (en «Picos a la vista», desde donde estás); nil: 20°.
+    var heading: Double?
     /// Progreso de carga, 0…1 (1: mapa completo y a la vista).
     var onLoad: ((Double) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> MapView {
-        let mapView = ReplayScene.makeMapView(frame: .zero)
+        let mapView = ReplayScene.makeMapView(frame: .zero, antialiased: true)
         ReplayScene.setInteractive(interactive, on: mapView)
         context.coordinator.attach(to: mapView, view: self)
         return mapView
@@ -64,6 +72,8 @@ struct Terrain3DView: UIViewRepresentable {
         private var revealed = false
         private var flags: [SummitFlagView] = []
         private var lastPlantToken = 0
+        private var drawnSegments = 0
+        private var surroundingsKey = ""
 
         private static let routeSource = "terrain-route"
         private static let casingLayer = "terrain-casing"
@@ -73,13 +83,15 @@ struct Terrain3DView: UIViewRepresentable {
             self.mapView = mapView
             self.view = view
             loadState.attach(to: mapView)
-            mapView.mapboxMap.setTileCacheBudget(size: .tiles(160))
+            // Que las teselas de cerca (las de más detalle) no se pierdan al girar
+            mapView.mapboxMap.setTileCacheBudget(size: .tiles(512))
             cover.frame = mapView.bounds
             cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             mapView.addSubview(cover)
-            mapView.mapboxMap.loadStyle(ReplayScene.mapStyle) { [weak self] _ in
+            mapView.mapboxMap.loadStyle(MapLook.current.styleURI) { [weak self] _ in
                 MainActor.assumeIsolated { self?.styleLoaded() }
             }
+            baseHeading = view.heading ?? 20
             setCamera(heading: baseHeading)
             if view.interactive {
                 for recognizer in [UIPanGestureRecognizer(), UIPinchGestureRecognizer(), UIRotationGestureRecognizer()] {
@@ -99,6 +111,7 @@ struct Terrain3DView: UIViewRepresentable {
             let moved = self.view.map { $0.center.latitude != view.center.latitude || $0.center.longitude != view.center.longitude } ?? true
             self.view = view
             drawOverlays()
+            applySurroundings()
             if moved && revealed {
                 // Otro pico en la misma vista: vuelve a cargar antes de enseñarlo
                 revealed = false
@@ -111,13 +124,12 @@ struct Terrain3DView: UIViewRepresentable {
 
         private func styleLoaded() {
             guard let map = mapView?.mapboxMap else { return }
-            for (key, value) in ["showPointOfInterestLabels": false, "showTransitLabels": false, "showRoadLabels": false] as [String: Any] {
-                try? map.setStyleImportConfigProperty(for: "basemap", config: key, value: value)
-            }
-            ReplayScene.addTerrain(to: map)
-            ReplayScene.addRealism(to: map)
+            // El mapa elegido en Ajustes, con su relieve, sombreado y (si se quiere) curvas y senderos
+            MapDecor.prepare(map, detail: true)
             drawnKey = ""
+            surroundingsKey = ""
             drawOverlays()
+            applySurroundings()
             prepareAndReveal()
         }
 
@@ -160,43 +172,67 @@ struct Terrain3DView: UIViewRepresentable {
             }
         }
 
-        /// La ruta (borde blanco y línea de acento) y las cumbres.
+        /// La ruta (borde blanco y línea por pendiente, o de acento) y las cumbres. Cada tramo va en su
+        /// propia fuente: el degradado de pendiente recorre la línea de principio a fin.
         private func drawOverlays() {
             guard let view, let mapView, let map = mapView.mapboxMap, map.isStyleLoaded else { return }
-            let key = "\(view.segments.map(\.count))-\(view.summits.map(\.id))"
+            let key = "\(view.segments.map(\.count))-\(view.summits.map(\.id))-\(view.slopes.map(\.count))-\(view.flagLabels)"
             guard key != drawnKey else { return }
             drawnKey = key
-            for layer in [Self.lineLayer, Self.casingLayer] where map.layerExists(withId: layer) { try? map.removeLayer(withId: layer) }
-            if map.sourceExists(withId: Self.routeSource) { try? map.removeSource(withId: Self.routeSource) }
+            for i in 0..<drawnSegments {
+                for layer in ["\(Self.lineLayer)-\(i)", "\(Self.casingLayer)-\(i)"] where map.layerExists(withId: layer) {
+                    try? map.removeLayer(withId: layer)
+                }
+                if map.sourceExists(withId: "\(Self.routeSource)-\(i)") { try? map.removeSource(withId: "\(Self.routeSource)-\(i)") }
+            }
+            drawnSegments = 0
             mapView.viewAnnotations.removeAll()
 
-            let lines = view.segments.filter { $0.count >= 2 }
-            if !lines.isEmpty {
-                var source = GeoJSONSource(id: Self.routeSource)
-                source.data = .geometry(.multiLineString(MultiLineString(lines)))
-                try? map.addSource(source)
-                var casing = LineLayer(id: Self.casingLayer, source: Self.routeSource)
+            let accent = UIColor(named: "AccentColor") ?? .systemOrange
+            for (i, line) in view.segments.enumerated() where line.count >= 2 {
+                let source = "\(Self.routeSource)-\(i)"
+                var data = GeoJSONSource(id: source)
+                data.data = .geometry(.lineString(LineString(line)))
+                data.lineMetrics = true
+                try? map.addSource(data)
+                var casing = LineLayer(id: "\(Self.casingLayer)-\(i)", source: source)
                 casing.lineColor = .constant(StyleColor(UIColor.white.withAlphaComponent(0.95)))
                 casing.lineWidth = .constant(7)
                 casing.lineCap = .constant(.round)
                 casing.lineJoin = .constant(.round)
                 casing.lineEmissiveStrength = .constant(1)
                 try? map.addLayer(casing)
-                var line = LineLayer(id: Self.lineLayer, source: Self.routeSource)
-                line.lineColor = .constant(StyleColor(UIColor(named: "AccentColor") ?? .systemOrange))
-                line.lineWidth = .constant(4)
-                line.lineCap = .constant(.round)
-                line.lineJoin = .constant(.round)
-                line.lineEmissiveStrength = .constant(1)
-                try? map.addLayer(line)
+                var stroke = LineLayer(id: "\(Self.lineLayer)-\(i)", source: source)
+                if i < view.slopes.count, let gradient = MapDecor.slopeGradient(view.slopes[i]) {
+                    stroke.lineGradient = .expression(gradient)
+                } else {
+                    stroke.lineColor = .constant(StyleColor(accent))
+                }
+                stroke.lineWidth = .constant(4)
+                stroke.lineCap = .constant(.round)
+                stroke.lineJoin = .constant(.round)
+                stroke.lineEmissiveStrength = .constant(1)
+                try? map.addLayer(stroke)
+                drawnSegments = i + 1
             }
             flags = view.summits.map { peak in
                 // Escondidas hasta que el relieve está cargado; entonces caen y se clavan
-                let flag = SummitFlagView(name: peak.displayName, elevation: peak.ele, scale: view.animated ? 1.25 : 1.0, planted: !view.animated)
+                let flag = SummitFlagView(name: view.flagLabels ? peak.displayName : nil, elevation: view.flagLabels ? peak.ele : nil,
+                                          scale: view.animated ? 1.25 : 1.0, planted: !view.animated)
                 mapView.viewAnnotations.add(flag.annotation(at: CLLocationCoordinate2D(latitude: peak.lat, longitude: peak.lon)))
                 if revealed && view.animated && !view.holdFlags { flag.plant(delay: 0.2) }
                 return flag
             }
+        }
+
+        /// Los nombres de los picos de alrededor (aparte de la ruta: llegan más tarde y no deben
+        /// volver a clavar las banderas).
+        private func applySurroundings() {
+            guard let view, let map = mapView?.mapboxMap, map.isStyleLoaded else { return }
+            let key = view.surroundings.map { String($0.id) }.joined(separator: ",")
+            guard key != surroundingsKey else { return }
+            surroundingsKey = key
+            MapDecor.setSurroundingPeaks(view.surroundings, on: map)
         }
 
         /// Clava las banderas una tras otra (la primera de `summits` antes).

@@ -75,6 +75,23 @@ export const providerConnections = sqliteTable(
   ],
 );
 
+/**
+ * Entrenos que el webhook de Polar ha avisado y la app aún no ha subido. La app los sube al
+ * despertarla una notificación silenciosa; si no puede (cerrada del todo), se avisa al usuario.
+ */
+export const polarPending = sqliteTable("polar_pending", {
+  exerciseId: text("exercise_id").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  receivedAt: createdAt(),
+});
+
+/** Ajustes propios del servidor (el webhook de Polar: su id y su clave de firma, cifrada). */
+export const appSettings = sqliteTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: createdAt(),
+});
+
 /** Tokens APNs para notificaciones push. */
 export const devices = sqliteTable("devices", {
   token: text("token").primaryKey(),

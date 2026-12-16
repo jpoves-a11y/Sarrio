@@ -7,6 +7,9 @@ import SwiftUI
 struct PeakDetailView: View {
     var group: PeakGroup
     @Environment(LibraryStore.self) private var store
+    @Environment(\.peakPackStore) private var peakPackStore
+    /// Los picos que se ven desde este, con nombre
+    @State private var surroundings: [Peak] = []
 
     private static let mapHeight: CGFloat = 470
     private static let sheetOverlap: CGFloat = 30
@@ -17,7 +20,8 @@ struct PeakDetailView: View {
                 // Relieve: se estira al tirar hacia abajo
                 GeometryReader { geo in
                     let pull = max(0, geo.frame(in: .scrollView).minY)
-                    Terrain3DView(center: group.peak.coordinate, distance: 2_400, summits: [group.peak], orbit: true, interactive: true)
+                    Terrain3DView(center: group.peak.coordinate, distance: 2_400, summits: [group.peak], orbit: true, interactive: true,
+                                  surroundings: surroundings)
                         .frame(height: Self.mapHeight + pull)
                         .offset(y: -pull)
                 }
@@ -31,6 +35,10 @@ struct PeakDetailView: View {
         .background(Theme.Colors.surface)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .task(id: group.peak.id) {
+            let peak = GeoPoint(lat: group.peak.lat, lon: group.peak.lon)
+            surroundings = await peakPackStore.surroundings(of: [peak], excluding: [peak])
+        }
     }
 
     // MARK: Hoja

@@ -19,6 +19,7 @@ struct ActivityDetailView: View {
     @State private var errorMessage: String?
     @State private var showsMap = false
     @Environment(VideoExportCenter.self) private var videoExports
+    @Environment(\.peakPackStore) private var peakPackStore
     @State private var preparingVideo = false
     /// Cumbre abierta en 3D (con la ruta encima).
     @State private var summitInMap: Ascent?
@@ -123,7 +124,7 @@ struct ActivityDetailView: View {
             }
         }
         .fullScreenCover(item: $summitInMap) { ascent in
-            SummitMapView(ascent: ascent, route: (detail?.segments ?? []).map { $0.map(\.coordinate) })
+            SummitMapView(ascent: ascent, segments: detail?.segments ?? [])
         }
         .confirmationDialog("¿Borrar esta actividad?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Borrar actividad y sus cumbres", role: .destructive) {
@@ -209,13 +210,18 @@ struct ActivityDetailView: View {
         guard let plan, !preparingVideo else { return }
         preparingVideo = true
         defer { preparingVideo = false }
+        // Los picos de alrededor, mientras llega el tiempo
+        let store = peakPackStore, route = plan.points, summitPoints = ascents.map { GeoPoint(lat: $0.peak.lat, lon: $0.peak.lon) }
+        async let around = store.surroundings(of: route, excluding: summitPoints)
         let weather = await ReplayWeatherLoader.load(
             activityId: activity.id, center: plan.center.coordinate,
             start: activity.startAt, end: endDate ?? activity.startAt
         )
+        let surroundings = await around
         let top = ascents.max { ($0.peak.ele ?? 0) < ($1.peak.ele ?? 0) }
         videoExports.start(ReplayVideoRenderer.Job(
             activityId: activity.id, plan: plan, summits: ascents.map(\.peak), start: activity.startAt, end: endDate, weather: weather,
+            surroundings: surroundings,
             title: top?.peak.displayName ?? activity.displayTitle,
             screenSize: UIScreen.main.bounds.size, screenScale: UIScreen.main.scale
         ))
@@ -267,7 +273,7 @@ struct ActivityDetailView: View {
             } else {
                 ForEach(ascents) { ascent in
                     HStack(spacing: Theme.Spacing.m) {
-                        PeakBadge(count: 1, size: 38)
+                        PeakBadge(count: 1, size: 38, ele: ascent.peak.ele)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(ascent.peak.displayName).font(.sarrio(16, .semibold)).foregroundStyle(Theme.Colors.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -406,18 +412,27 @@ extension SportType {
     }
 }
 
-/// Una cumbre coronada en el relieve 3D, con la ruta de la actividad dibujada y la cámara girando.
-/// Limpio: el mapa a pantalla completa y una píldora discreta con el nombre.
+/// Una cumbre coronada en el relieve 3D, con la ruta de la actividad (coloreada por pendiente) y los
+/// picos de alrededor, y la cámara girando. Limpio: el mapa a pantalla completa y una píldora
+/// discreta con el nombre.
 private struct SummitMapView: View {
     var ascent: Ascent
-    var route: [[CLLocationCoordinate2D]]
+    var segments: [[TrackPoint]]
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.peakPackStore) private var peakPackStore
+    @State private var surroundings: [Peak] = []
 
     var body: some View {
         ZStack {
-            Terrain3DView(center: ascent.peak.coordinate, distance: 2_600, segments: route, summits: [ascent.peak],
-                          orbit: true, interactive: true)
+            Terrain3DView(center: ascent.peak.coordinate, distance: 2_600, segments: segments.map { $0.map(\.coordinate) },
+                          summits: [ascent.peak], orbit: true, interactive: true,
+                          slopes: segments.map { SlopeGradient.stops(track: $0) }, surroundings: surroundings)
                 .ignoresSafeArea()
+                .task {
+                    let peak = GeoPoint(lat: ascent.peak.lat, lon: ascent.peak.lon)
+                    let route = segments.flatMap { $0 }.map { GeoPoint(lat: $0.latitude, lon: $0.longitude) }
+                    surroundings = await peakPackStore.surroundings(of: route.isEmpty ? [peak] : route, excluding: [peak])
+                }
             VStack {
                 HStack {
                     Spacer()

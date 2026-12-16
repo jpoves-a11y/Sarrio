@@ -77,10 +77,13 @@ targets:
         SarrioAPSEnvironment: $(SARRIO_APS_ENVIRONMENT)
         NSHealthShareUsageDescription: >-
           Sarrio lee tus entrenamientos y sus rutas GPS para detectar las cumbres que has subido.
-        # Seguir una ruta por hacer: tu posición sobre la ruta, avisos de desvío y la grabación de la salida
+        # Ubicación: situarte en el mapa, «Picos a la vista» y seguir una ruta (avisos de desvío y grabación)
         NSLocationWhenInUseUsageDescription: >-
-          Sarrio usa tu ubicación mientras sigues una ruta: para enseñarte dónde estás, avisarte si te sales
-          del camino y grabar tu salida, también con la pantalla bloqueada.
+          Sarrio usa tu ubicación para situarte en el mapa, reconocer los picos que tienes delante y, mientras
+          sigues una ruta, avisarte si te sales del camino y grabar tu salida, también con la pantalla bloqueada.
+        # «Picos a la vista»: la cámara con los nombres de los picos
+        NSCameraUsageDescription: >-
+          Sarrio usa la cámara para reconocer los picos que tienes delante. La imagen no sale del iPhone.
         # Solo al guardar una salida grabada en Sarrio, si el usuario lo pide
         NSHealthUpdateUsageDescription: >-
           Si lo eliges al terminar una ruta, Sarrio guarda en Salud el entreno y su recorrido GPS.

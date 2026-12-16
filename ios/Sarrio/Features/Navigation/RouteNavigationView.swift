@@ -5,7 +5,7 @@ import SwiftUI
 /// controles abajo. Se puede cerrar (la navegación sigue) y volver desde la banda de Cumbres.
 struct RouteNavigationView: View {
     @Environment(RouteNavigationSession.self) private var session
-    @State private var style: NavigationMapStyle = .satellite
+    @State private var style: NavigationMapStyle = .preferred
     @State private var recenterToken = 0
     @State private var confirmFinish = false
     @State private var showsSummary = false

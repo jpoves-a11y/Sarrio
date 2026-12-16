@@ -54,6 +54,19 @@ enum BadgeTier: String, Codable, Sendable, TolerantEnum {
     }
 }
 
+extension BadgeTier {
+    /// El color del metal de su medallón (los tonos medios de `tools/badges/badges.mjs`).
+    var metal: Color {
+        switch self {
+        case .bronze: Color(red: 0.714, green: 0.431, blue: 0.227)
+        case .silver: Color(red: 0.725, green: 0.749, blue: 0.780)
+        case .gold: Color(red: 0.824, green: 0.635, blue: 0.227)
+        case .special: Color(red: 0.902, green: 0.416, blue: 0.161)
+        case .legend: LegendColors.gold
+        }
+    }
+}
+
 /// Colores de las Leyendas: obsidiana y oro (como su medallón).
 enum LegendColors {
     static let ink = Color(red: 0.07, green: 0.07, blue: 0.08)

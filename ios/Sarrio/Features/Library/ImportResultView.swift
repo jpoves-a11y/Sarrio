@@ -54,7 +54,7 @@ struct ImportResultView: View {
                 VStack(spacing: Theme.Spacing.s) {
                     ForEach(Array(outcome.ascents.enumerated()), id: \.element.id) { index, ascent in
                         HStack(spacing: Theme.Spacing.m) {
-                            PeakBadge(count: 1, size: 38)
+                            PeakBadge(count: 1, size: 38, ele: ascent.peak.ele)
                             Text(ascent.peak.displayName).font(.sarrio(17, .semibold)).foregroundStyle(Theme.Colors.textPrimary)
                             Spacer()
                             if let ele = ascent.peak.ele {

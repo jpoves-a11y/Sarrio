@@ -69,7 +69,7 @@ struct ChallengesView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.m) {
                 if store.featured.isEmpty && store.mine.isEmpty {
                     if let error = store.errorMessage {
                         EmptyStateView(icon: "flag.checkered", title: "No se han podido cargar", message: error, actionTitle: "Reintentar") {
@@ -79,12 +79,19 @@ struct ChallengesView: View {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, Theme.Spacing.xl)
                     }
                 } else {
-                    ForEach(sections, id: \.category) { section in
+                    ForEach(Array(sections.enumerated()), id: \.element.category) { position, section in
                         if section.category == .legends {
                             LegendsSection(legends: section.items)
+                                .padding(.top, Theme.Spacing.s)
                         } else {
-                            VStack(alignment: .leading, spacing: 0) {
-                                SectionHeader(title: section.category.title)
+                            // Cada categoría, en su estante: «2 de 5 hechos» con su barra (también
+                            // plegada). Las dos primeras salen desplegadas; luego se recuerda
+                            let done = section.items.filter { $0.progress?.done == true }.count
+                            Shelf(id: "challenges.\(section.category.rawValue)", title: section.category.title,
+                                  summary: "\(done) de \(section.items.count) hechos", defaultExpanded: position < 2) {
+                                ProgressBar(fraction: Double(done) / Double(max(1, section.items.count)), height: 3)
+                                    .padding(.top, 10)
+                            } content: {
                                 ForEach(Array(section.items.enumerated()), id: \.element.id) { index, challenge in
                                     NavigationLink { ChallengeDetailView(challenge: challenge) } label: {
                                         ChallengeRow(challenge: challenge)

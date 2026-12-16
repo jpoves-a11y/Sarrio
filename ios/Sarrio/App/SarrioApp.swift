@@ -48,14 +48,31 @@ struct SarrioApp: App {
                     Task { await services.library.importFile(at: url) }
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    guard phase == .active, services.session.me != nil else { return }
-                    Task {
-                        await services.social.refreshBadge()
-                        await services.library.processSharedInbox()
-                        await services.library.syncHealth()
-                        await services.library.syncPolar()
+                    switch phase {
+                    case .active:
+                        guard services.session.me != nil else { return }
+                        Task { await syncAll() }
+                    case .background:
+                        // Para que iOS traiga los entrenos (Polar, Salud) aunque no se abra la app
+                        if services.session.me != nil { BackgroundSync.schedule() }
+                    default:
+                        break
                     }
                 }
+                // Al abrir la app en frío la sesión llega después de `.active`, y al iniciar sesión
+                // tampoco hay cambio de fase: se sincroniza en cuanto hay usuario
+                .onChange(of: services.session.me?.id) { _, id in
+                    guard id != nil else { return }
+                    Task { await syncAll() }
+                }
         }
+    }
+
+    /// Lo que se pone al día al entrar en la app (sus sincronizaciones no se pisan si coinciden).
+    private func syncAll() async {
+        await services.social.refreshBadge()
+        await services.library.processSharedInbox()
+        await services.library.syncHealth()
+        await services.library.syncPolar()
     }
 }

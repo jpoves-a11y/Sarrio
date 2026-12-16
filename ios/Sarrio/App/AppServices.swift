@@ -67,18 +67,38 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         // Debe registrarse en cada arranque para que la entrega en segundo plano funcione.
         AppServices.shared.startHealthObserver()
-        // Sincronizaciones que iOS cortó (iPhone bloqueado): siguen en segundo plano
+        // En segundo plano: sincronizaciones que iOS cortó (iPhone bloqueado) y entrenos nuevos de
+        // Polar, que no avisa (se le pregunta). Cada vez se deja programada la siguiente
         BackgroundSync.register {
             let services = AppServices.shared
             guard KeychainStore.sessionToken != nil else { return }
             await services.library.refreshProviders()
             await services.library.syncPolar()
             await services.library.syncHealth()
+            BackgroundSync.schedule()
         }
         return true
     }
 
     // MARK: Notificaciones push
+
+    /// Silenciosa (`content-available`): el servidor avisa de un entreno nuevo en Polar y la app lo
+    /// sube en segundo plano (iOS da unos 30 s), con su notificación al terminar.
+    /// Con completionHandler y no `async`, por lo mismo que las de abajo.
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        guard userInfo["sync"] as? String == "polar", KeychainStore.sessionToken != nil else {
+            completionHandler(.noData)
+            return
+        }
+        Task { @MainActor in
+            let added = await AppServices.shared.library.syncPolar()
+            completionHandler(added > 0 ? .newData : .noData)
+        }
+    }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
@@ -120,6 +140,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 if open == "video" {
                     // El vídeo 3D: se abre su pantalla (sigue al volver a la app)
                     AppServices.shared.videoExports.expand()
+                } else if open == "summits" || open == "polar" {
+                    // Una salida subida sola, o una de Polar por subir (al abrir la app se sincroniza)
+                    AppServices.shared.deepLinks.tab = .summits
                 } else {
                     AppServices.shared.deepLinks.tab = .friends
                     if open == "friends" { AppServices.shared.deepLinks.showFriends = true }

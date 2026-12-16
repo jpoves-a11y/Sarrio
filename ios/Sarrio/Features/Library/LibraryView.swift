@@ -127,46 +127,63 @@ struct LibraryView: View {
 
     // MARK: Secciones
 
+    /// «Tus picos» en estantes (por cordillera, altitud o año), cada uno con su silueta y plegable.
+    /// El primero sale desplegado; luego se recuerda cómo los dejas.
     private var peaksSection: some View {
         @Bindable var store = store
-        return VStack(spacing: Theme.Spacing.s) {
-            HStack {
+        return VStack(spacing: Theme.Spacing.s + 2) {
+            HStack(alignment: .firstTextBaseline) {
                 SectionHeader(title: "Tus picos")
                 Menu {
-                    Picker("Orden", selection: $store.sortOrder) {
-                        ForEach(LibraryStore.SortOrder.allCases) { Text($0.title).tag($0) }
+                    Section("Agrupar por") {
+                        Picker("Agrupar por", selection: $store.grouping) {
+                            ForEach(PeakShelves.Grouping.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                    }
+                    Section("Ordenar") {
+                        Picker("Ordenar", selection: $store.shelfOrder) {
+                            ForEach(PeakShelves.Order.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.inline)
                     }
                 } label: {
-                    Label(store.sortOrder.title, systemImage: "arrow.up.arrow.down")
+                    Label(store.grouping.title, systemImage: "square.stack.3d.up")
                         .font(.sarrio(14, .semibold))
                         .foregroundStyle(Theme.Colors.textSecondary)
                 }
+                .accessibilityLabel("Agrupar y ordenar tus picos")
             }
-            ForEach(store.peakGroups) { group in
-                NavigationLink { PeakDetailView(group: group) } label: { PeakCard(group: group) }
-                    .buttonStyle(.pressableCard)
-                    .scrollDepth()
+            ForEach(Array(store.peakShelves.enumerated()), id: \.element.shelf.id) { index, entry in
+                // Por cordillera, su perfil real; agrupados de otra forma (o «Otras zonas»), la estándar
+                PeakShelfView(shelf: entry.shelf, rows: entry.rows, defaultExpanded: index == 0,
+                              realProfile: store.grouping == .range && entry.shelf.title != PeakShelves.otherRanges)
             }
         }
-        .animation(Theme.Motion.spring, value: store.sortOrder)
+        .animation(Theme.Motion.spring, value: store.grouping)
+        .animation(Theme.Motion.spring, value: store.shelfOrder)
     }
 
     /// En Cumbres, solo las actividades en las que coronaste alguna cima (todas están en Perfil).
     private var summitedActivities: [Activity] { store.activities.filter { !($0.ascents ?? []).isEmpty } }
 
+    /// Las últimas salidas con cima, en su estante (plegado de entrada: lo primero son los picos).
     private var activitiesSection: some View {
-        VStack(spacing: Theme.Spacing.s) {
-            HStack {
-                SectionHeader(title: "Actividades con cima")
-                NavigationLink { MountainActivitiesView() } label: {
-                    Text("Ver todas").font(.sarrio(14, .semibold)).foregroundStyle(Theme.Colors.accent)
-                }
-            }
+        Shelf(id: "library.activities", title: "Actividades con cima", summary: "Las últimas salidas en las que coronaste",
+              defaultExpanded: false) {
             ForEach(summitedActivities.prefix(10)) { activity in
-                NavigationLink { ActivityDetailView(activity: activity) } label: { ActivityRow(activity: activity) }
+                NavigationLink { ActivityDetailView(activity: activity) } label: { MountainActivityRow(activity: activity) }
                     .buttonStyle(.pressableCard)
-                    .scrollDepth()
             }
+            NavigationLink { MountainActivitiesView() } label: {
+                Text("Ver todas")
+                    .font(.sarrio(14, .semibold))
+                    .foregroundStyle(Theme.Colors.accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 12)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -298,6 +315,74 @@ private struct HeroStat: View {
     }
 }
 
+// MARK: - Estantes
+
+/// Un estante de «Tus picos»: su silueta (también plegado) y sus picos, los 6 primeros y «Ver los N».
+/// La silueta de una cordillera es su perfil real (en cuanto está: `RangeProfileStore`); la de los
+/// demás, una cordillera estándar con el carácter de su altitud.
+private struct PeakShelfView: View {
+    var shelf: PeakShelves.Shelf
+    var rows: [PeakShelfRow]
+    var defaultExpanded: Bool
+    var realProfile: Bool
+    @State private var showsAll = false
+    private static let preview = 6
+    private var profiles: RangeProfileStore { .shared }
+
+    private var profileKey: String { RangeProfileStore.key(for: shelf.items) }
+
+    var body: some View {
+        Shelf(id: "peaks.\(shelf.id)", title: shelf.title, summary: summary, defaultExpanded: defaultExpanded) {
+            silhouette
+                .task(id: realProfile ? profileKey : "") {
+                    guard realProfile else { return }
+                    profiles.request(key: profileKey, peaks: shelf.items.map { RangeProfile.Peak(lat: $0.lat, lon: $0.lon, ele: $0.ele) })
+                }
+        } content: {
+            ForEach(showsAll ? rows : Array(rows.prefix(Self.preview))) { row in
+                NavigationLink { PeakDetailView(group: row.full) } label: { PeakCard(group: row.shown) }
+                    .buttonStyle(.pressableCard)
+            }
+            if rows.count > Self.preview {
+                Button {
+                    withAnimation(Theme.Motion.spring) { showsAll.toggle() }
+                } label: {
+                    Text(showsAll ? "Ver menos" : "Ver los \(rows.count)")
+                        .font(.sarrio(14, .semibold))
+                        .foregroundStyle(Theme.Colors.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 12)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// Por cordillera, su perfil real en cuanto está (con un fundido desde la estándar); si no, la
+    /// cordillera estándar.
+    private var silhouette: some View {
+        let real = realProfile ? profiles.drawing(for: profileKey) : nil
+        return ZStack {
+            if let real {
+                ShelfSilhouetteView(drawing: real)
+                    .transition(.opacity)
+            } else {
+                ShelfSilhouetteView(drawing: profiles.standard(id: shelf.id, highest: shelf.highest))
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    /// «31 picos · 42 subidas · máx. 3.404 m»
+    private var summary: String {
+        var parts = [shelf.peakCount == 1 ? "1 pico" : "\(shelf.peakCount) picos"]
+        if shelf.ascentCount > shelf.peakCount { parts.append("\(shelf.ascentCount) subidas") }
+        if let highest = shelf.highest { parts.append("máx. \(highest.groupedInteger) m") }
+        return parts.joined(separator: " · ")
+    }
+}
+
 // MARK: - Tarjetas
 
 private struct PeakCard: View {
@@ -306,7 +391,7 @@ private struct PeakCard: View {
     var body: some View {
         Card(elevation: .low) {
             HStack(spacing: Theme.Spacing.m) {
-                PeakBadge(count: group.ascents.count)
+                PeakBadge(count: group.ascents.count, ele: group.peak.ele)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(group.peak.displayName)
                         .font(.sarrio(17, .semibold))
@@ -331,58 +416,6 @@ private struct PeakCard: View {
     private var subtitle: String {
         let last = group.lastAscent.formatted(date: .abbreviated, time: .omitted)
         return group.ascents.count == 1 ? last : "\(group.ascents.count) veces · última \(last)"
-    }
-}
-
-/// Insignia del pico: un triángulo con volumen (degradado y luz) y el número de ascensiones.
-/// Distintivo del pico: un triángulo de línea fina en el color de acento y, si se ha subido
-/// varias veces, el número en pequeño a su lado (sin fondos ni degradados).
-struct PeakBadge: View {
-    var count: Int
-    var size: CGFloat = 44
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 1) {
-            Image(systemName: "triangle")
-                .font(.system(size: size * 0.46, weight: .light))
-                .foregroundStyle(Theme.Colors.accent)
-            if count > 1 {
-                Text("×\(count)")
-                    .font(.sarrio(size * 0.24, .semibold).monospacedDigit())
-                    .foregroundStyle(Theme.Colors.accent)
-            }
-        }
-        .frame(width: size, height: size, alignment: .center)
-    }
-}
-
-struct ActivityRow: View {
-    var activity: Activity
-
-    var body: some View {
-        Card(elevation: .low) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(activity.displayTitle)
-                        .font(.sarrio(16, .semibold))
-                        .foregroundStyle(Theme.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("\(activity.sport.title) · \(activity.startAt.formatted(date: .abbreviated, time: .omitted))")
-                        .font(.sarrio(13))
-                        .foregroundStyle(Theme.Colors.textSecondary)
-                }
-                Spacer()
-                Image(systemName: activity.visibility.icon)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.Colors.textSecondary)
-            }
-            StatRow(stats: [
-                ("Distancia", ((activity.distanceM ?? 0) / 1000).formatted(.number.precision(.fractionLength(1))), "km"),
-                ("Desnivel", (activity.elevGainM ?? 0).groupedInteger, "m"),
-                ("Cumbres", "\(activity.ascents?.count ?? 0)", nil),
-            ])
-            .padding(.top, Theme.Spacing.xs)
-        }
     }
 }
 
