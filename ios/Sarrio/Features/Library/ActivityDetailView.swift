@@ -273,7 +273,7 @@ struct ActivityDetailView: View {
             } else {
                 ForEach(ascents) { ascent in
                     HStack(spacing: Theme.Spacing.m) {
-                        PeakBadge(count: 1, size: 38)
+                        PeakBadge(count: 1, size: 38, ele: ascent.peak.ele)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(ascent.peak.displayName).font(.sarrio(16, .semibold)).foregroundStyle(Theme.Colors.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)

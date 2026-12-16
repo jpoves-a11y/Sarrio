@@ -73,7 +73,7 @@ struct PeakSightSheet: View {
             SectionHeader(title: "Tus subidas")
             if let group {
                 HStack(spacing: Theme.Spacing.m) {
-                    PeakBadge(count: group.ascents.count, size: 40)
+                    PeakBadge(count: group.ascents.count, size: 40, ele: group.peak.ele)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(group.ascents.count == 1 ? "Subido una vez" : "Subido \(group.ascents.count) veces")
                             .font(.sarrio(16, .semibold)).foregroundStyle(Theme.Colors.textPrimary)

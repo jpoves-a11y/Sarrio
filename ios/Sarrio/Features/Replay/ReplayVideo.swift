@@ -106,7 +106,7 @@ final class ReplayVideoRenderer {
 
     init(job: Job) {
         self.job = job
-        // Los tiempos del vídeo: como mucho unos 30 s (el replay de la app dura más en rutas largas)
+        // Los tiempos del vídeo: los mismos que el vuelo de la app
         let timeline = ReplayTimeline.video(plan: job.plan)
         self.timeline = timeline
         let scene = ReplayScene(timeline: timeline, color: UIColor(named: "AccentColor") ?? .systemOrange, summits: job.summits)
@@ -948,7 +948,7 @@ private struct ReplayVideoProgressPanel: View {
     /// Lo que se puede hacer en cada fase: mientras se descarga, salir o bloquear; mientras se dibuja,
     /// minimizar y seguir en Sarrio (fuera de la app, se pausa: iOS no deja dibujar mapas en segundo plano).
     private var hint: String {
-        let after = live ? "Después se graba el vuelo en directo, con Sarrio abierto (unos 30 s)." : "El vídeo se dibuja después, con Sarrio abierto."
+        let after = live ? "Después se graba el vuelo en directo, con Sarrio abierto: lo que dura el vuelo, menos de un minuto." : "El vídeo se dibuja después, con Sarrio abierto."
         if progress.stage == .downloading {
             if #available(iOS 26.0, *) {
                 return "Descargando el mapa de la ruta. Puedes salir de Sarrio o bloquear el móvil: la descarga sigue y te avisamos cuando esté listo. \(after)"
@@ -957,7 +957,7 @@ private struct ReplayVideoProgressPanel: View {
         }
         if live {
             if progress.stage == .ready {
-                return "iOS te pedirá permiso para grabar la pantalla: el vuelo se graba en directo mientras lo ves, en unos 30 s. Toca la pantalla para pararlo."
+                return "iOS te pedirá permiso para grabar la pantalla: el vuelo se graba en directo mientras lo ves, en lo que dura (menos de un minuto). Toca la pantalla para pararlo."
             }
             return "Cargando el mapa de todo el vuelo para grabarlo sin esperas. Puedes minimizar esta pantalla (⌄) y seguir usando Sarrio: te avisamos para grabar."
         }

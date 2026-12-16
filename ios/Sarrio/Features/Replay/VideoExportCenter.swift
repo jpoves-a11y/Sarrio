@@ -144,7 +144,7 @@ final class VideoExportCenter {
     // MARK: En directo
 
     /// Graba el vuelo en cuanto la pantalla del vídeo está en grande: el permiso de iOS, la ventana
-    /// transparente y el vuelo a pantalla completa (unos 30 s).
+    /// transparente y el vuelo a pantalla completa (lo que dura el vuelo, menos de un minuto).
     private func record(with recorder: ReplayLiveRecorder, job: ReplayVideoRenderer.Job) async throws {
         if !expanded {
             // Minimizada: la tarjeta dice «Toca para grabar»

@@ -67,8 +67,8 @@ private func zigzagTrack() -> [TrackPoint] {
         #expect(abs(last - timeline.plan.length) < 1e-6)
     }
 
-    @Test func theShareVideoIsShorterOnLongRoutesOnly() throws {
-        // Una ruta de ~30 km: el replay llega a los 32 s de marcha; el vídeo, a 20
+    @Test func theShareVideoLastsAsLongAsTheAppReplay() throws {
+        // Una ruta de ~30 km: los dos llegan a los 32 s de marcha y acaban igual
         let long = (0..<1_000).map { i in
             TrackPoint(latitude: 42.4 + Double(i) * 0.00027, longitude: 0.6 + sin(Double(i) / 40) * 0.003, elevation: 1_500 + Double(i))
         }
@@ -77,12 +77,12 @@ private func zigzagTrack() -> [TrackPoint] {
         let replay = ReplayTimeline(plan: plan)
         let video = ReplayTimeline.video(plan: plan)
         #expect(replay.run == 32)
-        #expect(replay.finish == 3.4)
-        #expect(video.run == 20)
-        #expect(video.total <= 29)
-        // Una corta (~3 km) anda lo mismo en los dos (solo cambia el final)
+        #expect(video.run == replay.run)
+        #expect(video.finish == replay.finish)
+        #expect(video.total == replay.total)
+        // Una corta (~3 km), igual
         let short = try #require(ReplayPlan(track: Array(zigzagTrack().prefix(300))))
-        #expect(ReplayTimeline.video(plan: short).run == ReplayTimeline(plan: short).run)
+        #expect(ReplayTimeline.video(plan: short).total == ReplayTimeline(plan: short).total)
     }
 
     @Test func slowsDownAtSummits() throws {

@@ -127,9 +127,10 @@ public struct ReplayTimeline: Sendable {
     /// Las rutas largas duran más: 14 s una corta, hasta `maxRun` (32 s en el replay).
     public var run: Double { min(maxRun, max(14, 10 + plan.length / 1000 * 1.6)) * min(2, max(0.4, speed)) }
 
-    /// Los tiempos del vídeo para compartir: unos 30 s como mucho (con la cola del renderer).
+    /// Los tiempos del vídeo para compartir: los mismos que el vuelo de la app (se graba en directo,
+    /// en lo que dura: ya no hace falta acortarlo).
     public static func video(plan: ReplayPlan) -> ReplayTimeline {
-        ReplayTimeline(plan: plan, maxRun: 20, finish: 3.0)
+        ReplayTimeline(plan: plan)
     }
     public var runStart: Double { introHold + flyIn + startHold }
     public var runEnd: Double { runStart + run }

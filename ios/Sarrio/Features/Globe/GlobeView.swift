@@ -200,7 +200,7 @@ struct PeakFlyCard: View {
     var body: some View {
         Card(padding: Theme.Spacing.m, elevation: .high) {
             HStack(alignment: .top, spacing: Theme.Spacing.m) {
-                PeakBadge(count: selection.group?.ascents.count ?? 0, size: 48)
+                PeakBadge(count: selection.group?.ascents.count ?? 0, size: 48, ele: peak.ele)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(peak.displayName)
                         .font(.sarrio(20, .semibold))

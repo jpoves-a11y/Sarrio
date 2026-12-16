@@ -46,7 +46,7 @@ El plan completo por fases está en el README.
   - guardan 512 teselas en caché;
   - van con antialiasing ×4.
 - **Replay 3D:** el motor (`SarrioKit/Replay`: plan, cámara, tiempos, sol) sigue los tiempos y la cámara del replay de KM2 (repo `runna-io`), sin la bandera. Se reproduce en Mapbox (`Features/Replay`) con un CADisplayLink, precargando antes todas las vistas; el tiempo atmosférico sale de WeatherKit y se pinta sobre el cristal (`WetGlassView`).
-- **Vídeo para compartir:** dura como mucho ~31 s (`ReplayTimeline.video`, marcha ≤ 20 s; el replay de la app sigue hasta 32 s) y sale en Full HD (1080 px de ancho, `VideoEncoding`).
+- **Vídeo para compartir:** dura lo mismo que el vuelo de la app (`ReplayTimeline.video`: marcha hasta 32 s, ~43 s como mucho con la cola) y sale en Full HD (1080 px de ancho, `VideoEncoding`).
   - Se graba en directo, en lo que dura el vuelo (`ReplayLiveRecorder`): se descarga el mapa, se cargan todas las vistas y se graba el vuelo a pantalla completa con ReplayKit (iOS pide permiso cada vez). `FramePacer` elige un fotograma cada 1/30 s.
   - ReplayKit graba solo la ventana principal: el mapa y la capa del vídeo (`LiveRecordingHost`) van dentro de ella, debajo del contenido mientras se prepara y delante al grabar. La ventana del progreso (`VideoExportWindow`) no sale en el vídeo: mientras se graba queda transparente y un toque la para.
   - Sin permiso, sin ReplayKit o si no llegan fotogramas, se crea fotograma a fotograma como antes, mucho más lento (`ReplayVideoRenderer`): espera a que Mapbox dibuje cada uno entero, a 1080 px con `pixelRatio`; las cifras se rehacen como mucho cada 3 fotogramas, la capa fija se pinta por franjas y, tras 2 fotogramas que agotan la espera de teselas, las esperas son cortas.
@@ -73,6 +73,8 @@ El plan completo por fases está en el README.
   - tipografía Geist (`Shared/Typography.swift`): usa `.font(.sarrio(tamaño, peso))`, nunca `.system` para texto (solo para iconos SF Symbols); pesos hasta Bold;
   - ningún texto se corta con «…»: nada de `lineLimit(1)` en títulos o nombres; las cifras se encogen (`minimumScaleFactor`);
   - minimalista: pantallas en blanco (`Theme.Colors.page`); `Card` sin caja por defecto (aire y un filo fino debajo); solo lo que flota sobre un mapa lleva tarjeta con sombra (`Card(elevation: .high)`); un único color de acento y cifras grandes;
+  - las secciones largas van en estantes (`Shelf`, `Core/Design/Shelf.swift`): bloques bien delimitados (fondo gris suave, esquinas pequeñas y filo fino) que se pliegan y recuerdan cómo los dejas (`ShelfMemory`), con un resumen gráfico visible también plegado. Los usan Cumbres («Tus picos» por cordillera, altitud o año, con su silueta: `SarrioKit.PeakShelves` y `ShelfSilhouette`), Emblemas (una vitrina: medallas de pie sobre una balda) y Retos;
+  - el distintivo de un pico (`PeakBadge`) es un monte que crece con su altitud, nevado desde 3.000 m, con un punto por cada subida;
   - estilo editorial y afilado: esquinas pequeñas (`Theme.Radius`, 4-10 pt), sin cápsulas ni degradados en iconos y botones, encabezados en versalitas con filo fino (`SectionHeader`), iconos en línea fina y color de acento;
   - profundidad con `elevation(_:)` (sombras suaves en capas) en tarjetas, y la profundidad fuerte en los mapas 3D;
   - mapas en relieve 3D (`Terrain3DView`) como protagonistas;
