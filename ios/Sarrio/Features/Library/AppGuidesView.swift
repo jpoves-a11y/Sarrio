@@ -2,6 +2,9 @@ import SwiftUI
 
 /// Cómo sacar una salida de otras apps y pasársela a Sarrio con «Compartir».
 struct AppGuidesView: View {
+    /// Abrir el diseñador de rutas (cierra «Añadir rutas» antes).
+    var onDesign: (() -> Void)?
+
     struct Guide: Identifiable {
         var app: String
         var steps: [String]
@@ -24,13 +27,15 @@ struct AppGuidesView: View {
             "Elige FIT o GPX, y luego Sarrio.",
         ], note: nil),
         Guide(app: "Wikiloc", steps: [
-            "Abre tu ruta y toca Enviar a tu GPS.",
-            "Enviar ruta como archivo › GPX, y elige Sarrio.",
-        ], note: nil),
+            "En el ordenador, entra en wikiloc.com con tu cuenta gratuita y abre la ruta.",
+            "Toca Descargar y elige GPX.",
+            "Pásalo al iPhone (AirDrop, correo o iCloud Drive) y ábrelo con Sarrio.",
+        ], note: "Gratis solo desde el ordenador: en la app de Wikiloc del móvil, exportar la ruta es de Wikiloc Premium."),
         Guide(app: "Komoot", steps: [
-            "Abre una salida que hayas hecho y toca ⋯.",
-            "Descargar GPX, y compártelo con Sarrio.",
-        ], note: "Komoot puede pedir que tengas desbloqueada la región."),
+            "En el ordenador, entra en komoot.com y abre la ruta.",
+            "Toca ⋯ › Descargar GPX.",
+            "Pásalo al iPhone (AirDrop, correo o iCloud Drive) y ábrelo con Sarrio.",
+        ], note: "Gratis solo desde el ordenador: en la app de Komoot del móvil, exportar es de pago."),
         Guide(app: "Polar Flow", steps: [
             "En flow.polar.com, abre la sesión.",
             "Exportar › GPX o TCX, y compártelo con Sarrio.",
@@ -49,6 +54,26 @@ struct AppGuidesView: View {
                         .foregroundStyle(Theme.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                // Wikiloc y Komoot cobran por exportar desde el móvil
+                VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+                    Label("Wikiloc y Komoot: gratis desde el ordenador", systemImage: "desktopcomputer")
+                        .font(.sarrio(16, .semibold))
+                        .foregroundStyle(Theme.Colors.textPrimary)
+                    Text("En sus apps del móvil, exportar una ruta es de pago. Descárgala en su web desde un ordenador y pásala al iPhone.")
+                        .font(.sarrio(14))
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let onDesign {
+                        Button(action: onDesign) {
+                            Label("¿Sin ordenador a mano? Diséñala en Sarrio", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                                .font(.sarrio(14, .semibold))
+                                .foregroundStyle(Theme.Colors.accent)
+                        }
+                    }
+                }
+                .padding(.vertical, Theme.Spacing.s)
+                .overlay(alignment: .bottom) { Rectangle().fill(Theme.Colors.separator).frame(height: 0.5) }
+
                 VStack(spacing: 0) {
                     SectionHeader(title: "Paso a paso")
                     ForEach(Array(Self.guides.enumerated()), id: \.element.id) { index, guide in

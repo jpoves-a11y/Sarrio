@@ -38,7 +38,7 @@ enum FAQ {
             ),
             Item(
                 question: "¿Cómo guardo una ruta de Wikiloc o Komoot para hacerla?",
-                answer: "Expórtala como GPX y compártela con Sarrio. Cuando te preguntemos, elige «La quiero hacer»: la tendrás en Cumbres › Por hacer, con sus cimas y el tiempo estimado."
+                answer: "Desde el ordenador es gratis: descarga el GPX en wikiloc.com o komoot.com, pásalo al iPhone y ábrelo con Sarrio; elige «La quiero hacer». En sus apps del móvil, exportar es de pago. También puedes diseñarla en Sarrio."
             ),
             Item(
                 question: "¿Y Garmin, Suunto o COROS?",

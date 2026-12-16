@@ -25,14 +25,7 @@ struct AddRoutesView: View {
                     }
 
                     section("Planificar", index: 1) {
-                        Button {
-                            dismiss()
-                            // Cuando se haya cerrado esta hoja (no se puede abrir otra pantalla encima)
-                            Task {
-                                try? await Task.sleep(for: .milliseconds(450))
-                                plannedRoutes.plannerRequest = .init()
-                            }
-                        } label: {
+                        Button(action: openDesigner) {
                             RouteSourceRow(icon: "point.topleft.down.to.point.bottomright.curvepath", title: "Planificar una ruta",
                                            detail: "Eliges desde dónde sales y las cimas; la trazamos por senderos de OpenStreetMap.") { chevron }
                         }
@@ -70,8 +63,9 @@ struct AddRoutesView: View {
                             dismiss()
                             Task { await plannedRoutes.save(fileAt: url) }
                         }
-                        NavigationLink { AppGuidesView() } label: {
-                            RouteSourceRow(icon: "square.and.arrow.up", title: "Desde otra app", detail: "Garmin, Suunto, COROS, Wikiloc, Komoot…") { chevron }
+                        NavigationLink { AppGuidesView(onDesign: openDesigner) } label: {
+                            RouteSourceRow(icon: "square.and.arrow.up", title: "Desde otra app",
+                                           detail: "Garmin, Suunto, COROS… Wikiloc y Komoot, gratis desde el ordenador.") { chevron }
                         }
                         .buttonStyle(.plain)
                     }
@@ -99,6 +93,15 @@ struct AddRoutesView: View {
                 dismiss()
                 Task { await store.importFiles(urls) }
             }
+        }
+    }
+
+    /// El diseñador, cuando se haya cerrado esta hoja (no se puede abrir otra pantalla encima).
+    private func openDesigner() {
+        dismiss()
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            plannedRoutes.plannerRequest = .init()
         }
     }
 
