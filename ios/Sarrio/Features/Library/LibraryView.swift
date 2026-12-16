@@ -10,7 +10,8 @@ extension UTType {
 
 /// Biblioteca de cumbres: la cima más alta en 3D, los picos subidos y las actividades recientes.
 struct LibraryView: View {
-    enum Shelf: String, CaseIterable, Identifiable {
+    /// «Hechas | Por hacer» (no confundir con `Shelf`, los estantes de cumbres).
+    enum Collection: String, CaseIterable, Identifiable {
         case done, planned
         var id: String { rawValue }
         var title: String { self == .done ? "Hechas" : "Por hacer" }
@@ -20,7 +21,7 @@ struct LibraryView: View {
     @Environment(PlannedRoutesStore.self) private var plannedRoutes
     @Environment(RouteNavigationSession.self) private var navigation
     @State private var addingRoutes = false
-    @State private var shelf: Shelf = .done
+    @State private var collection: Collection = .done
 
     var body: some View {
         @Bindable var store = store
@@ -34,13 +35,13 @@ struct LibraryView: View {
                         .padding(.top, Theme.Spacing.s)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                Picker("Rutas", selection: $shelf.animation(Theme.Motion.spring)) {
-                    ForEach(Shelf.allCases) { Text($0.title).tag($0) }
+                Picker("Rutas", selection: $collection.animation(Theme.Motion.spring)) {
+                    ForEach(Collection.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .padding(.top, Theme.Spacing.s)
-                .sensoryFeedback(.selection, trigger: shelf)
-                if shelf == .planned {
+                .sensoryFeedback(.selection, trigger: collection)
+                if collection == .planned {
                     PlannedRoutesSection { addingRoutes = true }
                 } else if let library = store.library, !library.ascents.isEmpty {
                     if let highest = library.summary.highestPeak {
@@ -98,7 +99,7 @@ struct LibraryView: View {
             PlannedRouteDetailView(route: route)
         }
         .onChange(of: plannedRoutes.justSaved) { _, saved in
-            if saved != nil { shelf = .planned }
+            if saved != nil { collection = .planned }
         }
         .alert("Algo no ha ido bien", isPresented: Binding(
             get: { plannedRoutes.errorMessage != nil },
