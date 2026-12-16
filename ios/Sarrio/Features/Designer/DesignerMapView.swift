@@ -29,7 +29,8 @@ struct DesignerMapView: UIViewRepresentable {
     var onTapPeak: (Peak) -> Void
     var onTapPlace: (TrailPlace) -> Void
     var onMoveWaypoint: (UUID, CLLocationCoordinate2D) -> Void
-    var onIdle: (CLLocationCoordinate2D) -> Void
+    /// El centro y el zoom del mapa al pararse.
+    var onIdle: (CLLocationCoordinate2D, Double) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -95,7 +96,8 @@ struct DesignerMapView: UIViewRepresentable {
             cancelables.append(mapView.mapboxMap.onMapIdle.observe { [weak self, weak mapView] _ in
                 MainActor.assumeIsolated {
                     guard let self, let mapView else { return }
-                    self.parent?.onIdle(mapView.mapboxMap.cameraState.center)
+                    let camera = mapView.mapboxMap.cameraState
+                    self.parent?.onIdle(camera.center, Double(camera.zoom))
                 }
             })
         }

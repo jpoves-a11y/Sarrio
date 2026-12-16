@@ -138,6 +138,14 @@ final class RouteDesignerModel {
         fitToken += 1
     }
 
+    /// El mapa se ha parado: los picos de la zona y, si aún no hay ruta, sus senderos (para verlos
+    /// antes de empezar). Muy alejado, nada.
+    func cameraIdle(at point: GeoPoint, zoom: Double) async {
+        guard zoom >= 10.5 else { return }
+        await loadPeaks(around: point)
+        if design.waypoints.isEmpty, !isLoading { await ensureArea(for: [point]) }
+    }
+
     /// Los picos de la zona para el mapa (los más altos, para no llenarlo).
     func loadPeaks(around point: GeoPoint) async {
         if let loaded = loadedPeaksAround, Geo.distance(loaded.lat, loaded.lon, point.lat, point.lon) < 3_000 { return }

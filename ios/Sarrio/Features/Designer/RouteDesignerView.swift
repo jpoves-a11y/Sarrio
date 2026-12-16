@@ -46,7 +46,9 @@ struct RouteDesignerView: View {
                     onTapPeak: { model.tapPeak($0) },
                     onTapPlace: { model.selectedPlace = $0 },
                     onMoveWaypoint: { model.move($0, to: $1) },
-                    onIdle: { center in Task { await model.loadPeaks(around: GeoPoint(lat: center.latitude, lon: center.longitude)) } }
+                    onIdle: { center, zoom in
+                        Task { await model.cameraIdle(at: GeoPoint(lat: center.latitude, lon: center.longitude), zoom: zoom) }
+                    }
                 )
                 .ignoresSafeArea()
 
