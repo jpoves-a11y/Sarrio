@@ -16,6 +16,8 @@ final class AppServices {
     let session: SessionStore
     let library: LibraryStore
     let plannedRoutes: PlannedRoutesStore
+    /// Seguir una ruta por hacer (sigue aunque se cierre la pantalla de navegación)
+    let navigation = RouteNavigationSession()
     let achievements: AchievementsStore
     let social: SocialStore
     let deepLinks = DeepLinks()

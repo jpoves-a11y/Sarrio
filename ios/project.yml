@@ -65,7 +65,8 @@ targets:
           UIColorName: LaunchBackground
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [remote-notification, fetch, processing]
+        # location: seguir una ruta con la pantalla bloqueada (con el indicador azul de iOS)
+        UIBackgroundModes: [remote-notification, fetch, processing, location]
         # .video.*: la descarga del mapa del vídeo 3D sigue con la app fuera (tarea continua de iOS 26)
         BGTaskSchedulerPermittedIdentifiers: [$(SARRIO_BUNDLE_ID).refresh, $(SARRIO_BUNDLE_ID).sync, $(SARRIO_BUNDLE_ID).video.*]
         ITSAppUsesNonExemptEncryption: false
@@ -76,13 +77,14 @@ targets:
         SarrioAPSEnvironment: $(SARRIO_APS_ENVIRONMENT)
         NSHealthShareUsageDescription: >-
           Sarrio lee tus entrenamientos y sus rutas GPS para detectar las cumbres que has subido.
-        # Mapbox usa APIs de ubicación (el punto azul); Apple exige el texto aunque Sarrio no lo pida
+        # Seguir una ruta por hacer: tu posición sobre la ruta, avisos de desvío y la grabación de la salida
         NSLocationWhenInUseUsageDescription: >-
-          Sarrio puede mostrar dónde estás en el mapa para situarte entre tus cumbres.
-        # Apple la exige con el permiso de HealthKit aunque Sarrio solo lee (nunca escribe en Salud)
+          Sarrio usa tu ubicación mientras sigues una ruta: para enseñarte dónde estás, avisarte si te sales
+          del camino y grabar tu salida, también con la pantalla bloqueada.
+        # Solo al guardar una salida grabada en Sarrio, si el usuario lo pide
         NSHealthUpdateUsageDescription: >-
-          Sarrio no escribe en Salud: solo lee tus entrenamientos para detectar las cumbres que has subido.
-        # El vídeo del replay: progreso en la pantalla de bloqueo y la isla mientras se prepara
+          Si lo eliges al terminar una ruta, Sarrio guarda en Salud el entreno y su recorrido GPS.
+        # El vídeo del replay y la navegación por una ruta: en la pantalla de bloqueo y la isla
         NSSupportsLiveActivities: true
         NSPhotoLibraryAddUsageDescription: >-
           Sarrio guarda en tu fototeca los vídeos de tus rutas que decidas guardar.

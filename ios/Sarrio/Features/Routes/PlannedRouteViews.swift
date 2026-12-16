@@ -111,7 +111,7 @@ struct PlannedRoutesSection: View {
                 SectionHeader(title: "Por hacer")
                 ForEach(Array(routes.routes.enumerated()), id: \.element.id) { index, route in
                     NavigationLink { PlannedRouteDetailView(route: route) } label: {
-                        PlannedRouteCard(route: route, climbed: climbedPeakIds)
+                        PlannedRouteCard(route: route, climbed: climbedPeakIds, downloaded: isDownloaded(route))
                     }
                     .buttonStyle(.pressableCard)
                     .scrollDepth()
@@ -123,19 +123,34 @@ struct PlannedRoutesSection: View {
     }
 
     private var climbedPeakIds: Set<Int64> { Set((library.library?.ascents ?? []).map(\.peak.id)) }
+
+    private func isDownloaded(_ route: PlannedRoute) -> Bool {
+        if case .ready? = routes.offline[route.id] { return true }
+        return false
+    }
 }
 
 struct PlannedRouteCard: View {
     var route: PlannedRoute
     var climbed: Set<Int64>
+    var downloaded = false
 
     var body: some View {
         Card(elevation: .low) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(route.displayTitle)
-                    .font(.sarrio(16, .semibold))
-                    .foregroundStyle(Theme.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(route.displayTitle)
+                        .font(.sarrio(16, .semibold))
+                        .foregroundStyle(Theme.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if downloaded {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(Theme.Colors.accent)
+                            .accessibilityLabel("Descargada para usar sin conexión")
+                    }
+                }
                 Text("\(route.sport.title) · unas \(route.estimatedDuration.hoursAndMinutes)")
                     .font(.sarrio(13))
                     .foregroundStyle(Theme.Colors.textSecondary)
@@ -194,8 +209,20 @@ struct PlannedRouteDetailView: View {
     @State private var newTitle = ""
     @State private var confirmDelete = false
     @State private var errorMessage: String?
-    /// Hora de salida para calcular a qué hora llegas a cada cima.
-    @State private var departure = Calendar.current.date(bySettingHour: 8, minute: 0, second: 0, of: .now) ?? .now
+    @Environment(RouteNavigationSession.self) private var navigation
+    @AppStorage("nav.safetyAccepted") private var safetyAccepted = false
+    @State private var showsSafety = false
+    @State private var showsFlyover = false
+    @State private var confirmRemoveOffline = false
+    /// Día y hora de salida: para la hora de llegada a cada cima, la puesta de sol, el tiempo y el vuelo.
+    @State private var departure = Self.defaultDeparture
+
+    /// Mañana a las 8:00 (o hoy, si aún no son las 8).
+    private static var defaultDeparture: Date {
+        let calendar = Calendar.current
+        let todayAt8 = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: .now) ?? .now
+        return todayAt8 > .now ? todayAt8 : calendar.date(byAdding: .day, value: 1, to: todayAt8) ?? todayAt8
+    }
 
     private var current: PlannedRoute { store.routes.first { $0.id == route.id } ?? route }
     private var coordinates: [CLLocationCoordinate2D] { points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) } }
@@ -205,7 +232,22 @@ struct PlannedRouteDetailView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.l) {
                 map
                 header.padding(.horizontal, Theme.Spacing.m)
+                actions.padding(.horizontal, Theme.Spacing.m)
                 VStack(spacing: Theme.Spacing.l) {
+                    dayCard.staggeredAppear(1)
+                    if !points.isEmpty, departure.timeIntervalSinceNow < 9.5 * 86_400, departure.timeIntervalSinceNow > -86_400,
+                       let box = current.bbox {
+                        // El pronóstico por horas de WeatherKit (hasta 10 días)
+                        ActivityWeatherSection(
+                            activityId: "route-\(current.id)-\(Int(departure.timeIntervalSince1970 / 3_600))",
+                            center: box.center,
+                            start: departure,
+                            end: departure.addingTimeInterval(current.estimatedDuration),
+                            summit: highestPeak.map { (name: $0.peak.displayName, at: departure.addingTimeInterval($0.time)) }
+                        )
+                        .staggeredAppear(2)
+                    }
+                    offlineCard.staggeredAppear(2)
                     if let plan {
                         Card(elevation: .low) {
                             SectionHeader(title: "Perfil")
@@ -252,7 +294,171 @@ struct PlannedRouteDetailView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        .alert("Antes de salir", isPresented: $showsSafety) {
+            Button("Entendido, empezar") {
+                safetyAccepted = true
+                Task { await navigation.start(route: current, points: points) }
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("Sarrio es una ayuda, no sustituye a un mapa ni a tu criterio. Lleva batería de sobra, mira el tiempo y dile a alguien adónde vas. Descarga la ruta si no habrá cobertura.")
+        }
+        .alert("No se pudo empezar", isPresented: Binding(
+            get: { navigation.errorMessage != nil },
+            set: { if !$0 { navigation.errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(navigation.errorMessage ?? "")
+        }
+        .confirmationDialog("¿Borrar el mapa descargado?", isPresented: $confirmRemoveOffline, titleVisibility: .visible) {
+            Button("Borrar mapa", role: .destructive) { store.removeOffline(current) }
+        } message: {
+            Text("La ruta se queda en Por hacer; solo se libera el espacio del mapa.")
+        }
+        .fullScreenCover(isPresented: $showsFlyover) {
+            ZStack(alignment: .topTrailing) {
+                ActivityReplayView(
+                    activityId: "route-\(current.id)-\(Int(departure.timeIntervalSince1970 / 3_600))",
+                    segments: [RouteEstimate.timed(points, departure: departure)],
+                    summits: current.peaks,
+                    start: departure,
+                    end: departure.addingTimeInterval(current.estimatedDuration),
+                    height: nil
+                )
+                Button { showsFlyover = false } label: {
+                    Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
+                }
+                .padding(.trailing, Theme.Spacing.m)
+                .padding(.top, Theme.Spacing.s)
+                .accessibilityLabel("Cerrar el vuelo")
+            }
+        }
         .task { await load() }
+        .task { await store.refreshOfflineSize(current) }
+    }
+
+    // MARK: Iniciar y vuelo
+
+    private var actions: some View {
+        HStack(spacing: Theme.Spacing.s) {
+            Button {
+                if navigation.isActive {
+                    navigation.isPresented = true
+                } else if safetyAccepted {
+                    Task { await navigation.start(route: current, points: points) }
+                } else {
+                    showsSafety = true
+                }
+            } label: {
+                Label(navigation.isActive && navigation.route?.id == current.id ? "Volver a la ruta" : "Iniciar ruta", systemImage: "figure.hiking")
+            }
+            .buttonStyle(.primary)
+            .disabled(points.count < 2 || (navigation.isActive && navigation.route?.id != current.id))
+            Button { showsFlyover = true } label: {
+                Label("Ver el vuelo", systemImage: "view.3d")
+            }
+            .buttonStyle(.secondary)
+            .disabled(points.count < 2)
+        }
+        .staggeredAppear(1)
+    }
+
+    // MARK: El día de la salida
+
+    /// La hora de salida, a qué hora llegas a la cima más alta y a la vuelta, y la luz que queda.
+    private var dayCard: some View {
+        let end = departure.addingTimeInterval(current.estimatedDuration)
+        let start = points.first.map { GeoPoint(lat: $0.latitude, lon: $0.longitude) }
+        let sunset = start.flatMap { SunPosition.sunset(at: $0, on: departure) }
+        let sunrise = start.flatMap { SunPosition.sunrise(at: $0, on: departure) }
+        let late = sunset.map { end > $0.addingTimeInterval(-30 * 60) } ?? false
+        let early = sunrise.map { departure < $0 } ?? false
+        return Card(elevation: .low) {
+            HStack {
+                SectionHeader(title: "El día de la salida")
+                DatePicker("Salida", selection: $departure, in: Date().addingTimeInterval(-86_400)..., displayedComponents: [.date, .hourAndMinute])
+                    .labelsHidden()
+                    .font(.sarrio(14))
+            }
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.l) {
+                timeFigure(departure, "salida")
+                if let top = highestPeak { timeFigure(departure.addingTimeInterval(top.time), "cima") }
+                timeFigure(end, "vuelta")
+            }
+            if let sunrise, let sunset {
+                Label("Amanece a las \(sunrise.formatted(date: .omitted, time: .shortened)) y anochece a las \(sunset.formatted(date: .omitted, time: .shortened))", systemImage: "sun.horizon")
+                    .font(.sarrio(14))
+                    .foregroundStyle(Theme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if late {
+                Label("Volverías con poca luz o ya de noche: sal antes o lleva frontal.", systemImage: "moon.stars")
+                    .font(.sarrio(14, .semibold))
+                    .foregroundStyle(Theme.Colors.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if early {
+                Label("Saldrías antes de que amanezca: lleva frontal.", systemImage: "flashlight.on.fill")
+                    .font(.sarrio(14, .semibold))
+                    .foregroundStyle(Theme.Colors.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func timeFigure(_ date: Date, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(date.formatted(date: .omitted, time: .shortened))
+                .font(.sarrio(22, .bold).monospacedDigit())
+                .foregroundStyle(Theme.Colors.textPrimary)
+                .minimumScaleFactor(0.6)
+            Text(label).font(.statUnit).foregroundStyle(Theme.Colors.textSecondary)
+        }
+    }
+
+    /// La cima más alta de la ruta y cuánto se tarda en llegar a ella.
+    private var highestPeak: (peak: PeakRef, time: TimeInterval)? {
+        orderedPeaks
+            .compactMap { item in item.time.map { (peak: item.peak, time: $0) } }
+            .max { ($0.peak.ele ?? 0) < ($1.peak.ele ?? 0) }
+    }
+
+    // MARK: Sin conexión
+
+    private var offlineCard: some View {
+        Card(elevation: .low) {
+            SectionHeader(title: "Sin conexión")
+            switch store.offline[current.id] {
+            case .none:
+                Button { Task { await store.downloadOffline(current) } } label: {
+                    Label("Descargar para usar sin conexión", systemImage: "arrow.down.circle")
+                }
+                .buttonStyle(.secondary)
+                .disabled(points.count < 2)
+                Text("Guarda en el iPhone el mapa de satélite y el de senderos, con el relieve, a lo largo de la ruta. Mejor con wifi: pueden ser más de 100 MB.")
+                    .font(.sarrio(13))
+                    .foregroundStyle(Theme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            case let .downloading(fraction)?:
+                ProgressView(value: fraction).progressViewStyle(.linear).tint(Theme.Colors.accent)
+                Text("Descargando el mapa… \(Int((fraction * 100).rounded())) %")
+                    .font(.sarrio(13, .medium).monospacedDigit())
+                    .foregroundStyle(Theme.Colors.textSecondary)
+            case let .ready(size)?:
+                HStack {
+                    Label(size.map { "Descargada · \(ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file))" } ?? "Descargada",
+                          systemImage: "checkmark.circle")
+                        .font(.sarrio(15, .semibold))
+                        .foregroundStyle(Theme.Colors.accent)
+                    Spacer()
+                    Button("Borrar") { confirmRemoveOffline = true }
+                        .font(.sarrio(14, .medium))
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                }
+            }
+        }
     }
 
     private var map: some View {
@@ -278,6 +484,11 @@ struct PlannedRouteDetailView: View {
                     .font(.sarrio(26, .bold))
                     .foregroundStyle(Theme.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
+                if newPeaks > 0 {
+                    Label(newPeaks == 1 ? "1 cima nueva para ti" : "\(newPeaks) cimas nuevas para ti", systemImage: "sparkle")
+                        .font(.sarrio(14, .semibold))
+                        .foregroundStyle(Theme.Colors.accent)
+                }
             }
             HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.l) {
                 figure(((current.distanceM ?? 0) / 1000).formatted(.number.precision(.fractionLength(1))), "km")
@@ -298,15 +509,15 @@ struct PlannedRouteDetailView: View {
         }
     }
 
+    private var newPeaks: Int {
+        let climbed = Set((library.library?.ascents ?? []).map(\.peak.id))
+        return current.peaks.filter { !climbed.contains($0.id) }.count
+    }
+
     private var peaksCard: some View {
         let climbed = Set((library.library?.ascents ?? []).map(\.peak.id))
         return Card(elevation: .low) {
-            HStack {
-                SectionHeader(title: "Cimas de la ruta")
-                DatePicker("Salida", selection: $departure, displayedComponents: .hourAndMinute)
-                    .labelsHidden()
-                    .font(.sarrio(14))
-            }
+            SectionHeader(title: "Cimas de la ruta")
             ForEach(orderedPeaks, id: \.peak.id) { item in
                 HStack(spacing: Theme.Spacing.m) {
                     VStack(alignment: .leading, spacing: 2) {

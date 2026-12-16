@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Observation
 import SarrioKit
@@ -21,14 +22,79 @@ final class PlannedRoutesStore {
     init(api: APIClient, peakPackStore: PeakPackStore) {
         self.api = api
         self.peakPackStore = peakPackStore
+        // Sin red, la última lista conocida
+        routes = PlannedRouteCache.loadList()
+        for id in UserDefaults.standard.stringArray(forKey: Self.offlineKey) ?? [] { offline[id] = .ready(nil) }
     }
 
     func load() async {
         isLoading = true
         defer { isLoading = false }
-        do { routes = try await api.plannedRoutes() } catch {
-            if routes.isEmpty { errorMessage = error.localizedDescription }
+        do {
+            routes = try await api.plannedRoutes()
+            PlannedRouteCache.saveList(routes)
+        } catch {
+            // Sin cobertura se queda la copia; solo se avisa si no hay nada que enseñar
+            if routes.isEmpty, !(error is URLError) { errorMessage = error.localizedDescription }
         }
+    }
+
+    // MARK: Sin conexión
+
+    enum OfflineState: Equatable {
+        case downloading(Double)
+        /// Con los bytes que ocupa, cuando ya se han medido.
+        case ready(UInt64?)
+    }
+
+    /// Rutas con su mapa guardado (o descargándose).
+    private(set) var offline: [String: OfflineState] = [:]
+    private static let offlineKey = "planned.offline"
+
+    /// Descarga el mapa (satélite y Outdoors, con relieve) a lo largo de la ruta.
+    func downloadOffline(_ route: PlannedRoute) async {
+        guard offline[route.id] == nil else { return }
+        offline[route.id] = .downloading(0)
+        do {
+            let points = try await track(for: route)
+            let coordinates = points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+            let complete = await MapPrefetcher.shared.downloadPlannedRoute(id: route.id, points: coordinates) { [weak self] fraction in
+                if case .downloading? = self?.offline[route.id] { self?.offline[route.id] = .downloading(fraction) }
+            }
+            guard complete else {
+                offline[route.id] = nil
+                errorMessage = "No se ha podido descargar todo el mapa. Vuelve a intentarlo con buena conexión."
+                return
+            }
+            offline[route.id] = .ready(await MapPrefetcher.shared.plannedRouteSize(id: route.id))
+            saveOfflineIds()
+        } catch {
+            offline[route.id] = nil
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Mide lo que ocupa una ruta descargada (para la ficha).
+    func refreshOfflineSize(_ route: PlannedRoute) async {
+        guard case .ready(nil)? = offline[route.id] else { return }
+        if let size = await MapPrefetcher.shared.plannedRouteSize(id: route.id) {
+            offline[route.id] = .ready(size)
+        } else {
+            // iOS o el usuario han borrado las teselas: ya no está descargada
+            offline[route.id] = nil
+            saveOfflineIds()
+        }
+    }
+
+    func removeOffline(_ route: PlannedRoute) {
+        MapPrefetcher.shared.removePlannedRoute(id: route.id)
+        offline[route.id] = nil
+        saveOfflineIds()
+    }
+
+    private func saveOfflineIds() {
+        let ids = offline.compactMap { id, state in if case .ready = state { id } else { nil } }
+        UserDefaults.standard.set(ids, forKey: Self.offlineKey)
     }
 
     /// Guarda un GPX, FIT o TCX como ruta por hacer: busca sus cimas en el iPhone y la sube.
@@ -51,7 +117,11 @@ final class PlannedRoutesStore {
             let saved = try await api.savePlannedRoute(upload).route
             routes.removeAll { $0.id == saved.id }
             routes.insert(saved, at: 0)
-            tracks[saved.id] = parsed.points
+            PlannedRouteCache.saveList(routes)
+            // La copia simplificada del servidor (la misma que verá la navegación)
+            let stored = (try? await api.plannedRoute(id: saved.id).points) ?? parsed.points
+            tracks[saved.id] = stored
+            PlannedRouteCache.saveTrack(stored, for: saved.id)
             justSaved = saved
             return saved
         } catch TrackParseError.noPoints {
@@ -73,10 +143,16 @@ final class PlannedRoutesStore {
         await save(data: data, name: url.deletingPathExtension().lastPathComponent, fileExtension: url.pathExtension)
     }
 
+    /// El recorrido: de memoria, de la copia del iPhone o del servidor (y se guarda la copia).
     func track(for route: PlannedRoute) async throws -> [TrackPoint] {
         if let cached = tracks[route.id] { return cached }
+        if let stored = PlannedRouteCache.loadTrack(for: route.id) {
+            tracks[route.id] = stored
+            return stored
+        }
         let points = try await api.plannedRoute(id: route.id).points
         tracks[route.id] = points
+        PlannedRouteCache.saveTrack(points, for: route.id)
         return points
     }
 
@@ -84,6 +160,7 @@ final class PlannedRoutesStore {
         do {
             let updated = try await api.renamePlannedRoute(id: route.id, title: title).route
             if let i = routes.firstIndex(where: { $0.id == route.id }) { routes[i] = updated }
+            PlannedRouteCache.saveList(routes)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -94,6 +171,9 @@ final class PlannedRoutesStore {
             try await api.deletePlannedRoute(id: route.id)
             routes.removeAll { $0.id == route.id }
             tracks[route.id] = nil
+            PlannedRouteCache.saveList(routes)
+            PlannedRouteCache.remove(route.id)
+            removeOffline(route)
         } catch {
             errorMessage = error.localizedDescription
         }

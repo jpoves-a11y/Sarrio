@@ -65,6 +65,11 @@ Hasta ahora Sarrio solo guarda salidas ya hechas. Esto añade lo de **antes y du
 
 La lógica pura va en SarrioKit con tests, en un `RouteNavigator` con: proyección de la posición sobre la ruta, distancia y desnivel que quedan, detección de desvío con tolerancia, estimación MIDE/Naismith, pasillo para descargar y cimas de la ruta.
 
-**Estado (diciembre de 2026):** la fase A está hecha (`/v1/routes`, `SarrioKit.RouteEstimate`, `Features/Routes`). Para navegar se usará satélite 3D con un botón para pasar a Mapbox Outdoors (fases B y C).
+**Estado (diciembre de 2026):** todas las fases están hechas, a falta de probarlas en un iPhone y en el monte.
+- A: rutas por hacer (`/v1/routes`, `SarrioKit.RouteEstimate`, `Features/Routes`).
+- B: sin conexión (`MapPrefetcher.downloadPlannedRoute`, `PlannedRouteCache`): satélite y Mapbox Outdoors con el relieve.
+- C: navegación (`SarrioKit.RouteNavigator`, `Core/Location/LocationTracker`, `Features/Navigation`), con Live Activity (`RouteNavigationAttributes`) y modo ahorro.
+- D: grabación (`SarrioKit.RouteRecording`), subida como actividad (`ActivitySync.saveRecorded`) y, si se pide, en Apple Health (`HealthKitService.saveWorkout`).
+- E: vuelo 3D antes de ir, hora de llegada y luz del día (`SunPosition.sunset`/`sunrise`), cimas nuevas y el pronóstico del día.
 
 **Fuentes:** [términos de Wikiloc](https://www.wikiloc.com/wikiloc/terms_en.html), [límites sin conexión de Mapbox](https://docs.mapbox.com/ios/maps/guides/offline/concepts/), [facturación sin conexión de Mapbox](https://docs.mapbox.com/help/dive-deeper/mobile-offline/).

@@ -18,6 +18,7 @@ struct LibraryView: View {
 
     @Environment(LibraryStore.self) private var store
     @Environment(PlannedRoutesStore.self) private var plannedRoutes
+    @Environment(RouteNavigationSession.self) private var navigation
     @State private var addingRoutes = false
     @State private var shelf: Shelf = .done
 
@@ -25,6 +26,9 @@ struct LibraryView: View {
         @Bindable var store = store
         ScrollView {
             LazyVStack(spacing: Theme.Spacing.l) {
+                if navigation.isActive, !navigation.isPresented {
+                    NavigationBanner().transition(.move(edge: .top).combined(with: .opacity))
+                }
                 if let progress = store.syncProgress {
                     SyncStatusCard(progress: progress)
                         .padding(.top, Theme.Spacing.s)
@@ -189,6 +193,41 @@ struct LibraryView: View {
                 .foregroundStyle(Theme.Colors.textSecondary)
                 .multilineTextAlignment(.center)
         }
+    }
+}
+
+// MARK: - Navegando
+
+/// Una ruta en marcha con la pantalla de navegación cerrada: lo que queda y volver a ella.
+private struct NavigationBanner: View {
+    @Environment(RouteNavigationSession.self) private var navigation
+
+    var body: some View {
+        Button { navigation.isPresented = true } label: {
+            Card(elevation: .high) {
+                HStack(spacing: Theme.Spacing.m) {
+                    Image(systemName: navigation.state.offRoute ? "exclamationmark.triangle" : "figure.hiking")
+                        .font(.system(size: 20, weight: .light))
+                        .foregroundStyle(Theme.Colors.accent)
+                        .symbolEffect(.pulse, isActive: navigation.phase == .navigating)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(navigation.route?.displayTitle ?? "Ruta")
+                            .font(.sarrio(16, .bold))
+                            .foregroundStyle(Theme.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(navigation.phase == .paused
+                             ? "En pausa"
+                             : "Quedan \(RouteNavigationAttributes.ContentState.distance(navigation.state.distanceRemaining)) · llegada \(navigation.arrival.formatted(date: .omitted, time: .shortened))")
+                            .font(.sarrio(13))
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                    Spacer(minLength: 0)
+                    Text("Volver").font(.sarrio(14, .semibold)).foregroundStyle(Theme.Colors.accent)
+                }
+            }
+        }
+        .buttonStyle(.pressableCard)
+        .padding(.top, Theme.Spacing.s)
     }
 }
 

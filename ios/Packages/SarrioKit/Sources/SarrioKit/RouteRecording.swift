@@ -2,7 +2,7 @@ import Foundation
 
 /// La salida que se graba mientras sigues una ruta. Se guarda en disco cada poco (`Codable`) para no
 /// perderla si iOS cierra la app, y al terminar se sube como una actividad más.
-public struct RouteRecording: Codable, Sendable, Equatable {
+public struct RouteRecording: Codable, Sendable, Equatable, Identifiable {
     public var id: UUID
     /// La ruta por hacer que se seguía, si había.
     public var routeId: String?

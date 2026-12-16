@@ -37,6 +37,24 @@ enum FAQ {
                 answer: "Hemos pedido la conexión directa y estamos esperando. Mientras, exporta la salida desde su app y compártela con Sarrio."
             ),
         ]),
+        Group(title: "En la montaña", items: [
+            Item(
+                question: "¿Puedo seguir una ruta sin cobertura?",
+                answer: "Sí, si antes la descargas en su ficha: guardamos el mapa de satélite y el de senderos, con el relieve, a lo largo de la ruta. El GPS funciona sin cobertura."
+            ),
+            Item(
+                question: "¿Cuánta batería gasta?",
+                answer: "Con el mapa siempre en pantalla, bastante. Usa el modo ahorro (la luna): quita el mapa y deja que el iPhone bloquee la pantalla; el GPS, los avisos y la pantalla de bloqueo siguen."
+            ),
+            Item(
+                question: "¿Y si iOS cierra la app a mitad de ruta?",
+                answer: "La salida se va guardando en el iPhone mientras andas. Al abrir Sarrio te ofrecemos guardarla."
+            ),
+            Item(
+                question: "¿Sustituye a un mapa?",
+                answer: "No. Es una ayuda: lleva mapa, batería de sobra, mira el tiempo y dile a alguien adónde vas."
+            ),
+        ]),
         Group(title: "Cumbres", items: [
             Item(
                 question: "¿Por qué no ha salido mi cumbre?",

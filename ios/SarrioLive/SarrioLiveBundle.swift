@@ -6,6 +6,7 @@ import WidgetKit
 struct SarrioLiveBundle: WidgetBundle {
     var body: some Widget {
         VideoExportLiveActivity()
+        RouteNavigationLiveActivity()
     }
 }
 
@@ -87,6 +88,95 @@ private struct LockScreenView: View {
             }
         }
         .padding(16)
+    }
+}
+
+// MARK: - Siguiendo una ruta
+
+/// Lo que queda de la ruta, la hora de llegada y la siguiente cima, en la pantalla de bloqueo y la isla.
+struct RouteNavigationLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: RouteNavigationAttributes.self) { context in
+            RouteLockScreenView(title: context.attributes.title, state: context.state)
+                .activityBackgroundTint(Color.black.opacity(0.75))
+                .activitySystemActionForegroundColor(.white)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(context.state.remainingText)
+                            .font(.sarrio(22, .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                        Text("quedan").font(.sarrio(11, .medium)).foregroundStyle(.white.opacity(0.6))
+                    }
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text("\(Int(context.state.gainRemaining.rounded())) m+")
+                            .font(.sarrio(22, .bold).monospacedDigit())
+                            .foregroundStyle(accent)
+                        Text(context.state.arrival.formatted(date: .omitted, time: .shortened))
+                            .font(.sarrio(11, .medium)).foregroundStyle(.white.opacity(0.6))
+                    }
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressBar(fraction: context.state.fraction, paused: context.state.paused)
+                        Text(context.state.statusText)
+                            .font(.sarrio(12, .semibold))
+                            .foregroundStyle(context.state.offRoute ? accent : .white.opacity(0.75))
+                    }
+                }
+            } compactLeading: {
+                Image(systemName: context.state.offRoute ? "exclamationmark.triangle.fill" : "figure.hiking")
+                    .foregroundStyle(accent)
+            } compactTrailing: {
+                Text(context.state.remainingText)
+                    .font(.sarrio(13, .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+            } minimal: {
+                ProgressRing(fraction: context.state.fraction)
+                    .frame(width: 18, height: 18)
+            }
+        }
+    }
+}
+
+private struct RouteLockScreenView: View {
+    let title: String
+    let state: RouteNavigationAttributes.ContentState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.sarrio(15, .semibold))
+                    .foregroundStyle(.white)
+                Spacer(minLength: 6)
+                Image(systemName: state.offRoute ? "exclamationmark.triangle.fill" : "figure.hiking")
+                    .foregroundStyle(accent)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 18) {
+                figure(state.remainingText, "quedan")
+                figure("\(Int(state.gainRemaining.rounded())) m+", "por subir")
+                figure(state.arrival.formatted(date: .omitted, time: .shortened), "llegada")
+            }
+            ProgressBar(fraction: state.fraction, paused: state.paused)
+            Text(state.statusText)
+                .font(.sarrio(12, .semibold))
+                .foregroundStyle(state.offRoute ? accent : .white.opacity(0.7))
+        }
+        .padding(16)
+    }
+
+    private func figure(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(value)
+                .font(.sarrio(20, .bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .minimumScaleFactor(0.7)
+            Text(label).font(.sarrio(11, .medium)).foregroundStyle(.white.opacity(0.6))
+        }
     }
 }
 

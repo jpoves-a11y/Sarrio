@@ -25,11 +25,13 @@ struct RootView: View {
 
 struct MainTabView: View {
     @Environment(AchievementsStore.self) private var achievements
+    @Environment(RouteNavigationSession.self) private var navigation
     @Environment(DeepLinks.self) private var deepLinks
     @Environment(SocialStore.self) private var social
 
     var body: some View {
         @Bindable var achievements = achievements
+        @Bindable var navigation = navigation
         @Bindable var deepLinks = deepLinks
         TabView(selection: $deepLinks.tab) {
             NavigationStack { LibraryView() }
@@ -59,6 +61,18 @@ struct MainTabView: View {
         // Emblemas nuevos de cualquier subida (importación, Apple Health, Polar): uno detrás de otro
         .fullScreenCover(isPresented: $achievements.isCelebrating) {
             BadgeCelebrationSequence()
+        }
+        // Siguiendo una ruta por hacer (se puede minimizar: sigue en segundo plano)
+        .fullScreenCover(isPresented: $navigation.isPresented) {
+            RouteNavigationView()
+        }
+        // Una salida grabada que quedó sin guardar (iOS cerró la app a mitad)
+        .sheet(item: Binding(
+            get: { navigation.isActive ? nil : navigation.pendingRecovery },
+            set: { navigation.pendingRecovery = $0 }
+        )) { recording in
+            RecordingSummaryView(recording: recording) { navigation.close() }
+                .interactiveDismissDisabled()
         }
         // Invitación de un amigo (sarrio://u/<usuario>)
         .sheet(item: $deepLinks.profile) { link in

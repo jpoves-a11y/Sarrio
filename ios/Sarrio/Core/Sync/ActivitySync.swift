@@ -95,6 +95,26 @@ actor ActivitySync {
         return (outcomes, failures)
     }
 
+    // MARK: - Salida grabada en Sarrio
+
+    /// Sube la salida grabada siguiendo una ruta (detecta sus cumbres y celebra como siempre).
+    func saveRecorded(_ recording: RouteRecording) async throws -> Outcome {
+        let parsed = recording.track
+        guard parsed.points.count >= 2 else { throw SyncError.noTrack }
+        let outcome = try await upload(
+            parsed,
+            source: .manual,
+            externalId: "rec:" + recording.id.uuidString,
+            title: recording.title,
+            startDate: parsed.startDate ?? recording.startedAt,
+            duration: recording.duration,
+            distance: recording.distance,
+            sport: recording.sport
+        )
+        if outcome.isNew { notifyChange() }
+        return outcome
+    }
+
     // MARK: - Exportación de Strava
 
     private var stravaImportRunning = false

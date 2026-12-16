@@ -148,6 +148,80 @@ final class MapPrefetcher {
         }
     }
 
+    // MARK: Rutas por hacer, para usarlas sin conexión
+
+    /// Las zonas de TileStore de una ruta por hacer: lejos (la caja) y cerca (el pasillo).
+    static func plannedRegionIds(_ routeId: String) -> [String] {
+        ["sarrio-planned-\(routeId)-far", "sarrio-planned-\(routeId)-near"]
+    }
+
+    /// Descarga lo que hace falta para seguir una ruta sin cobertura, en los dos mapas de la
+    /// navegación (satélite 3D y Outdoors, con senderos y curvas de nivel) y con el relieve:
+    /// - los dos estilos (configuración, fuentes, iconos);
+    /// - la caja de la ruta con 3 km de margen (zoom 10-14);
+    /// - un pasillo a lo largo de la ruta (zoom 15-16).
+    /// La pide el usuario, así que vale con datos móviles (la ficha avisa de que mejor con wifi).
+    func downloadPlannedRoute(id: String, points: [CLLocationCoordinate2D],
+                              progress: @escaping @MainActor @Sendable (Double) -> Void) async -> Bool {
+        guard points.count >= 2 else { return false }
+        for style in [StyleURI.standardSatellite, .outdoors] { await loadStylePack(style) }
+        let ids = Self.plannedRegionIds(id)
+        guard let farOptions = TileRegionLoadOptions(
+            geometry: .polygon(Self.box(around: points, margin: 3_000)),
+            descriptors: Self.navigationStyles.map { plannedDescriptor($0, zoom: 10...14) },
+            metadata: ["sarrio": ids[0]],
+            acceptExpired: true,
+            networkRestriction: .none
+        ), let nearOptions = TileRegionLoadOptions(
+            geometry: .multiPolygon(Self.corridor(along: points)),
+            descriptors: Self.navigationStyles.map { plannedDescriptor($0, zoom: 15...16) },
+            metadata: ["sarrio": ids[1]],
+            acceptExpired: true,
+            networkRestriction: .none
+        ) else { return false }
+        return await loadRegions([(ids[0], farOptions), (ids[1], nearOptions)], progress: progress)
+    }
+
+    /// Los mapas de la navegación.
+    static let navigationStyles: [StyleURI] = [.standardSatellite, .outdoors]
+
+    /// Bytes guardados de una ruta descargada (nil si falta alguna de sus zonas o está a medias).
+    func plannedRouteSize(id: String) async -> UInt64? {
+        var total: UInt64 = 0
+        for regionId in Self.plannedRegionIds(id) {
+            let region: TileRegion? = await withCheckedContinuation { continuation in
+                TileStore.default.tileRegion(forId: regionId) { result in
+                    continuation.resume(returning: try? result.get())
+                }
+            }
+            guard let region, region.completedResourceCount >= region.requiredResourceCount else { return nil }
+            total += region.completedResourceSize
+        }
+        return total
+    }
+
+    func removePlannedRoute(id: String) {
+        for regionId in Self.plannedRegionIds(id) { TileStore.default.removeTileRegion(forId: regionId) }
+    }
+
+    private func plannedDescriptor(_ style: StyleURI, zoom: ClosedRange<UInt8>) -> TilesetDescriptor {
+        offline.createTilesetDescriptor(for: TilesetDescriptorOptions(
+            styleURI: style,
+            zoomRange: zoom,
+            tilesets: ["mapbox://mapbox.mapbox-terrain-dem-v1"]
+        ))
+    }
+
+    /// El paquete de un estilo (sin él, el mapa no abre sin red aunque estén las teselas).
+    private func loadStylePack(_ style: StyleURI) async {
+        guard let options = StylePackLoadOptions(glyphsRasterizationMode: .ideographsRasterizedLocally, metadata: ["sarrio": "style"], acceptExpired: true)
+        else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let cancelable = offline.loadStylePack(for: style, loadOptions: options) { _ in continuation.resume() }
+            cancelables.append(cancelable)
+        }
+    }
+
     /// Apunta la ruta como la más reciente y borra el mapa de las que pasan de `maxRoutes`.
     private func remember(route activityId: String) {
         let defaults = UserDefaults.standard

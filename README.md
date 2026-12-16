@@ -120,7 +120,7 @@ El CI compila y testea la app en los runners macOS de GitHub en cada push (job `
   - [x] visibilidad y zonas de privacidad;
   - [x] bloquear y reportar.
 - [ ] **Fase 7**: Polar; después Garmin, Suunto y COROS.
-- [ ] **Rutas por hacer** (`docs/rutas-por-hacer.md`): A, guardarlas con sus cimas y el tiempo MIDE (hecho); B, mapas sin conexión; C, seguirlas con GPS; D, grabarlas.
+- [x] **Rutas por hacer** (`docs/rutas-por-hacer.md`): guardarlas con sus cimas y el tiempo MIDE, mapas sin conexión, seguirlas con GPS (avisos, Live Activity, modo ahorro), grabar la salida (también en Apple Health), vuelo 3D antes de ir, luz del día y pronóstico. Falta probarlo en el monte.
 - [ ] **Fase 8**: App Store. Incluye:
   - privacy manifest;
   - política de privacidad;

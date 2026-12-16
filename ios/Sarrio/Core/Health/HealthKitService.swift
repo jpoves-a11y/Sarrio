@@ -47,6 +47,70 @@ final class HealthKitService: @unchecked Sendable {
         defaults.set(true, forKey: Self.connectedKey)
     }
 
+    // MARK: - Guardar una salida grabada en Sarrio
+
+    /// Guarda en Salud la salida grabada siguiendo una ruta: el entreno, su distancia y su ruta GPS.
+    /// Pide permiso de escritura solo para eso (la primera vez). Cuando la sincronización con Salud
+    /// la vuelva a leer, el servidor la reconoce y no la duplica.
+    func saveWorkout(points: [TrackPoint], sport: SportType, start: Date, end: Date, distance: Double, recordingId: UUID) async throws {
+        guard Self.isAvailable else { return }
+        let distanceType = Self.distanceType(for: sport)
+        var share: Set<HKSampleType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
+        if let distanceType { share.insert(distanceType) }
+        try await store.requestAuthorization(toShare: share, read: readTypes)
+
+        let configuration = HKWorkoutConfiguration()
+        configuration.activityType = Self.activityType(for: sport)
+        configuration.locationType = .outdoor
+        let builder = HKWorkoutBuilder(healthStore: store, configuration: configuration, device: .local())
+        try await builder.beginCollection(at: start)
+        if let distanceType, distance > 0 {
+            let sample = HKQuantitySample(type: distanceType, quantity: HKQuantity(unit: .meter(), doubleValue: distance), start: start, end: end)
+            try await builder.addSamples([sample])
+        }
+        try await builder.addMetadata([HKMetadataKeyExternalUUID: recordingId.uuidString])
+        try await builder.endCollection(at: end)
+        guard let workout = try await builder.finishWorkout() else { return }
+
+        let locations = points.compactMap { p -> CLLocation? in
+            guard let time = p.time else { return nil }
+            return CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude),
+                altitude: p.elevation ?? 0,
+                horizontalAccuracy: 10,
+                verticalAccuracy: p.elevation == nil ? -1 : 10,
+                timestamp: time
+            )
+        }
+        guard locations.count >= 2 else { return }
+        let route = HKWorkoutRouteBuilder(healthStore: store, device: .local())
+        try await route.insertRouteData(locations)
+        _ = try await route.finishRoute(with: workout, metadata: nil)
+    }
+
+    private static func activityType(for sport: SportType) -> HKWorkoutActivityType {
+        switch sport {
+        case .hiking, .mountaineering: .hiking
+        case .running, .trailRunning: .running
+        case .walking: .walking
+        case .cycling: .cycling
+        case .backcountrySkiing: .crossCountrySkiing
+        case .skiing: .downhillSkiing
+        case .snowshoeing: .snowSports
+        case .climbing: .climbing
+        case .other: .other
+        }
+    }
+
+    private static func distanceType(for sport: SportType) -> HKQuantityType? {
+        switch sport {
+        case .hiking, .mountaineering, .running, .trailRunning, .walking, .snowshoeing: HKQuantityType(.distanceWalkingRunning)
+        case .cycling: HKQuantityType(.distanceCycling)
+        case .skiing, .backcountrySkiing: HKQuantityType(.distanceDownhillSnowSports)
+        case .climbing, .other: nil
+        }
+    }
+
     func disconnect() {
         defaults.set(false, forKey: Self.connectedKey)
         defaults.removeObject(forKey: Self.anchorKey)
