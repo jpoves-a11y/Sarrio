@@ -44,7 +44,7 @@ struct AppGuidesView: View {
                     Text("Desde otra app")
                         .font(.sarrio(24, .semibold))
                         .foregroundStyle(Theme.Colors.textPrimary)
-                    Text("Abre la salida en tu app, toca Compartir o Exportar y elige Sarrio. Si no aparece, guárdala en Archivos y elígela desde «Elegir archivos».")
+                    Text("Abre la salida en tu app, toca Compartir o Exportar y elige Sarrio. Te preguntaremos si la has hecho o la quieres hacer. Si Sarrio no aparece, guárdala en Archivos y elígela desde «Elegir archivos».")
                         .font(.sarrio(15))
                         .foregroundStyle(Theme.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -5,8 +5,10 @@ import UniformTypeIdentifiers
 /// Se abre con el + de Cumbres, desde el estado vacío y desde Ajustes.
 struct AddRoutesView: View {
     @Environment(LibraryStore.self) private var store
+    @Environment(PlannedRoutesStore.self) private var plannedRoutes
     @Environment(\.dismiss) private var dismiss
     @State private var choosingFiles = false
+    @State private var choosingPlanned = false
 
     var body: some View {
         NavigationStack {
@@ -41,9 +43,18 @@ struct AddRoutesView: View {
 
                     section("Una o varias rutas", index: 3) {
                         Button { choosingFiles = true } label: {
-                            RouteSourceRow(icon: "doc.badge.plus", title: "Elegir archivos", detail: "GPX, FIT o TCX, uno o varios.") { chevron }
+                            RouteSourceRow(icon: "doc.badge.plus", title: "Elegir archivos", detail: "GPX, FIT o TCX, uno o varios. Con uno solo te preguntamos si la has hecho o la quieres hacer.") { chevron }
                         }
                         .buttonStyle(.plain)
+                        Button { choosingPlanned = true } label: {
+                            RouteSourceRow(icon: "map", title: "Ruta para hacer", detail: "Un GPX de Wikiloc, Komoot… para tenerla a mano, con sus cimas y el tiempo estimado.") { chevron }
+                        }
+                        .buttonStyle(.plain)
+                        .fileImporter(isPresented: $choosingPlanned, allowedContentTypes: [.gpx, .fit, .tcx, .xml], allowsMultipleSelection: false) { result in
+                            guard case let .success(urls) = result, let url = urls.first else { return }
+                            dismiss()
+                            Task { await plannedRoutes.save(fileAt: url) }
+                        }
                         NavigationLink { AppGuidesView() } label: {
                             RouteSourceRow(icon: "square.and.arrow.up", title: "Desde otra app", detail: "Garmin, Suunto, COROS, Wikiloc, Komoot…") { chevron }
                         }

@@ -164,6 +164,43 @@ export const activityTracks = sqliteTable("activity_tracks", {
   data: blob("data", { mode: "buffer" }).notNull(),
 });
 
+/**
+ * Rutas por hacer: un GPX de Wikiloc, Komoot… que el usuario quiere hacer. Solo las ve su dueño.
+ * La ruta va en `planned_route_tracks`, en el mismo formato que las actividades (sin tiempos).
+ */
+export const plannedRoutes = sqliteTable(
+  "planned_routes",
+  {
+    id: id(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** Huella del archivo, para no guardar dos veces la misma ruta. */
+    externalId: text("external_id").notNull(),
+    title: text("title"),
+    sportType: text("sport_type").notNull(),
+    distanceM: real("distance_m"),
+    elevGainM: real("elev_gain_m"),
+    elevLossM: real("elev_loss_m"),
+    minLat: real("min_lat"),
+    minLon: real("min_lon"),
+    maxLat: real("max_lat"),
+    maxLon: real("max_lon"),
+    /** JSON con los ids de los picos por los que pasa (comprobados contra la ruta). */
+    peakIds: text("peak_ids").notNull().default("[]"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("planned_routes_external_uq").on(t.userId, t.externalId),
+    index("planned_routes_user_idx").on(t.userId, t.createdAt),
+  ],
+);
+
+export const plannedRouteTracks = sqliteTable("planned_route_tracks", {
+  routeId: text("route_id").primaryKey().references(() => plannedRoutes.id, { onDelete: "cascade" }),
+  encoding: text("encoding").notNull().default("gz-json-v1"),
+  pointCount: integer("point_count").notNull(),
+  data: blob("data", { mode: "buffer" }).notNull(),
+});
+
 export const ascents = sqliteTable(
   "ascents",
   {

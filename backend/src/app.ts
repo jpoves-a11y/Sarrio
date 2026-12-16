@@ -4,6 +4,7 @@ import type { AppBindings, Deps } from "./env";
 import { getDb } from "./db/client";
 import { createPusher } from "./services/push";
 import { verifyAppleIdentityToken } from "./auth/apple";
+import { plannedRoutesRoutes } from "./routes/plannedRoutes";
 import { activitiesRoutes } from "./routes/activities";
 import { ascentsRoutes } from "./routes/ascents";
 import { authRoutes } from "./routes/auth";
@@ -47,6 +48,7 @@ export function createApp(deps: Deps = defaultDeps) {
   v1.route("/users", usersRoutes);
   v1.route("/peaks", peaksRoutes);
   v1.route("/activities", activitiesRoutes);
+  v1.route("/routes", plannedRoutesRoutes);
   v1.route("/ascents", ascentsRoutes);
   v1.route("/providers", providersRoutes);
   v1.route("/badges", badgesRoutes);

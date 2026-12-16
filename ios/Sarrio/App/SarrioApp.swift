@@ -25,6 +25,7 @@ struct SarrioApp: App {
             RootView()
                 .environment(services.session)
                 .environment(services.library)
+                .environment(services.plannedRoutes)
                 .environment(services.achievements)
                 .environment(services.social)
                 .environment(services.deepLinks)

@@ -29,6 +29,10 @@ enum FAQ {
                 answer: "Polar solo comparte lo que sincronizas con Flow después de conectar Sarrio, y de los últimos 30 días. Lo anterior, expórtalo desde Polar Flow y súbelo."
             ),
             Item(
+                question: "¿Cómo guardo una ruta de Wikiloc o Komoot para hacerla?",
+                answer: "Expórtala como GPX y compártela con Sarrio. Cuando te preguntemos, elige «La quiero hacer»: la tendrás en Cumbres › Por hacer, con sus cimas y el tiempo estimado."
+            ),
+            Item(
                 question: "¿Y Garmin, Suunto o COROS?",
                 answer: "Hemos pedido la conexión directa y estamos esperando. Mientras, exporta la salida desde su app y compártela con Sarrio."
             ),

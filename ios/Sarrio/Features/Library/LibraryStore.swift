@@ -40,11 +40,13 @@ final class LibraryStore {
 
     private let api: APIClient
     let sync: ActivitySync
+    let plannedRoutes: PlannedRoutesStore
     private var changes: Task<Void, Never>?
 
-    init(api: APIClient, sync: ActivitySync) {
+    init(api: APIClient, sync: ActivitySync, plannedRoutes: PlannedRoutesStore) {
         self.api = api
         self.sync = sync
+        self.plannedRoutes = plannedRoutes
         self.healthConnected = sync.healthKit.isConnected
         // Las subidas en segundo plano (Apple Health, Share Extension) avisan para recargar.
         changes = Task { [weak self] in
@@ -87,15 +89,69 @@ final class LibraryStore {
         }
     }
 
+    // MARK: Un archivo: ¿hecha o por hacer?
+
+    /// Un archivo suelto esperando a que el usuario diga si la salida la ha hecho o la quiere hacer.
+    struct PendingImport: Identifiable {
+        let id = UUID()
+        var data: Data
+        var name: String
+        var fileExtension: String
+        /// Sin horas o con fechas futuras: parece una ruta para hacer (Wikiloc, Komoot…).
+        var suggestsPlanned: Bool
+        var distance: Double
+        var elevationGain: Double
+    }
+
+    var pendingImport: PendingImport?
+
+    /// Un archivo elegido, abierto con Sarrio o compartido: primero se lee y luego se pregunta.
     func importFile(at url: URL) async {
         if url.pathExtension.lowercased() == "zip" {
             await importStravaExport(at: url)
             return
         }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            errorMessage = "No se ha podido leer el archivo."
+            return
+        }
+        ask(data: data, name: url.deletingPathExtension().lastPathComponent, fileExtension: url.pathExtension)
+    }
+
+    private func ask(data: Data, name: String, fileExtension: String) {
+        let format = TrackFileFormat(fileExtension: fileExtension) ?? TrackFileFormat(sniffing: data)
+        guard let format else {
+            errorMessage = ActivitySync.SyncError.unsupportedFile(fileExtension).localizedDescription
+            return
+        }
+        guard let parsed = try? TrackFile.parse(data: data, format: format), parsed.points.count >= 2 else {
+            errorMessage = ActivitySync.SyncError.noTrack.localizedDescription
+            return
+        }
+        let estimate = RouteEstimate(points: parsed.points)
+        pendingImport = PendingImport(
+            data: data,
+            name: parsed.name ?? name,
+            fileExtension: fileExtension,
+            suggestsPlanned: TrackFile.suggestsPlanned(parsed),
+            distance: estimate.distance,
+            elevationGain: estimate.elevationGain
+        )
+    }
+
+    /// La respuesta a la pregunta: como salida hecha (con sus cumbres) o como ruta por hacer.
+    func resolve(_ pending: PendingImport, planned: Bool) async {
+        pendingImport = nil
+        if planned {
+            await plannedRoutes.save(data: pending.data, name: pending.name, fileExtension: pending.fileExtension)
+            return
+        }
         isImporting = true
         defer { isImporting = false }
         do {
-            let outcome = try await sync.importFile(at: url)
+            let outcome = try await sync.importFile(data: pending.data, name: pending.name, fileExtension: pending.fileExtension)
             await load()
             // Con cumbres nuevas ya salta la celebración; la hoja solo explica cuando no hay ninguna
             if !Self.celebrated(outcome) { lastImport = outcome }
@@ -149,13 +205,12 @@ final class LibraryStore {
             }
             return
         }
-        guard !files.isEmpty else { return }
-        isImporting = true
-        defer { isImporting = false }
-        let result = await sync.processSharedInbox()
-        if result.outcomes.count == 1, !Self.celebrated(result.outcomes[0]) { lastImport = result.outcomes[0] }
-        if !result.failures.isEmpty { errorMessage = result.failures.joined(separator: "\n") }
-        await load()
+        // Uno solo: se pregunta si es una salida hecha o una ruta por hacer
+        guard let file = files.first else { return }
+        if let data = try? Data(contentsOf: file) {
+            ask(data: data, name: SharedInbox.originalName(of: file), fileExtension: file.pathExtension)
+        }
+        SharedInbox.remove(file)
     }
 
     /// Lo elegido en «Añadir rutas › Elegir archivos»: uno (con su hoja de resultado), varios (con la

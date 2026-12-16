@@ -10,8 +10,16 @@ extension UTType {
 
 /// Biblioteca de cumbres: la cima más alta en 3D, los picos subidos y las actividades recientes.
 struct LibraryView: View {
+    enum Shelf: String, CaseIterable, Identifiable {
+        case done, planned
+        var id: String { rawValue }
+        var title: String { self == .done ? "Hechas" : "Por hacer" }
+    }
+
     @Environment(LibraryStore.self) private var store
+    @Environment(PlannedRoutesStore.self) private var plannedRoutes
     @State private var addingRoutes = false
+    @State private var shelf: Shelf = .done
 
     var body: some View {
         @Bindable var store = store
@@ -22,7 +30,15 @@ struct LibraryView: View {
                         .padding(.top, Theme.Spacing.s)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                if let library = store.library, !library.ascents.isEmpty {
+                Picker("Rutas", selection: $shelf.animation(Theme.Motion.spring)) {
+                    ForEach(Shelf.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.top, Theme.Spacing.s)
+                .sensoryFeedback(.selection, trigger: shelf)
+                if shelf == .planned {
+                    PlannedRoutesSection { addingRoutes = true }
+                } else if let library = store.library, !library.ascents.isEmpty {
                     if let highest = library.summary.highestPeak {
                         SummitHero(peak: highest, summary: library.summary, elevationGain: store.totalElevationGain)
                             .staggeredAppear(0)
@@ -48,13 +64,13 @@ struct LibraryView: View {
         .navigationTitle("Cumbres")
         .safeAreaInset(edge: .bottom) {
             // Las sincronizaciones tienen su tarjeta de progreso arriba; la píldora queda para los archivos
-            if store.isImporting {
-                ProgressPill(text: "Buscando cumbres…")
+            if store.isImporting || plannedRoutes.isSaving {
+                ProgressPill(text: plannedRoutes.isSaving ? "Guardando la ruta…" : "Buscando cumbres…")
                     .padding(.bottom, Theme.Spacing.s)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(Theme.Motion.spring, value: store.isImporting)
+        .animation(Theme.Motion.spring, value: store.isImporting || plannedRoutes.isSaving)
         .toolbar {
             Button { addingRoutes = true } label: {
                 Image(systemName: "plus").fontWeight(.semibold)
@@ -65,6 +81,28 @@ struct LibraryView: View {
             AddRoutesView()
                 .presentationDetents([.large])
                 .presentationCornerRadius(Theme.Radius.hero)
+        }
+        .sheet(item: $store.pendingImport) { pending in
+            ImportIntentSheet(pending: pending) { planned in
+                Task { await store.resolve(pending, planned: planned) }
+            }
+            .presentationDetents([.medium])
+            .presentationCornerRadius(Theme.Radius.hero)
+        }
+        // Una ruta recién guardada: su ficha, en «Por hacer»
+        .navigationDestination(item: Binding(get: { plannedRoutes.justSaved }, set: { plannedRoutes.justSaved = $0 })) { route in
+            PlannedRouteDetailView(route: route)
+        }
+        .onChange(of: plannedRoutes.justSaved) { _, saved in
+            if saved != nil { shelf = .planned }
+        }
+        .alert("Algo no ha ido bien", isPresented: Binding(
+            get: { plannedRoutes.errorMessage != nil },
+            set: { if !$0 { plannedRoutes.errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(plannedRoutes.errorMessage ?? "")
         }
         .sheet(item: $store.lastImport) { outcome in
             ImportResultView(outcome: outcome)

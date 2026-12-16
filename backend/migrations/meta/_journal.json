@@ -78,6 +78,13 @@
       "when": 1795771195018,
       "tag": "0010_climb_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797430520031,
+      "tag": "0011_planned_routes",
+      "breakpoints": true
     }
   ]
 }

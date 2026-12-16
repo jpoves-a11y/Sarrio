@@ -193,6 +193,26 @@ struct APIClient: Sendable {
 
     func library() async throws -> Library { try await get("v1/ascents") }
 
+    // MARK: Rutas por hacer
+
+    func savePlannedRoute(_ upload: PlannedRouteUpload) async throws -> PlannedRouteResponse {
+        try await post("v1/routes", body: upload)
+    }
+
+    func plannedRoutes() async throws -> [PlannedRoute] {
+        struct Page: Decodable { var routes: [PlannedRoute] }
+        return try await get("v1/routes", as: Page.self).routes
+    }
+
+    func plannedRoute(id: String) async throws -> PlannedRouteDetail { try await get("v1/routes/\(id)") }
+
+    func renamePlannedRoute(id: String, title: String) async throws -> PlannedRouteResponse {
+        struct Rename: Encodable { var title: String }
+        return try await patch("v1/routes/\(id)", body: Rename(title: title))
+    }
+
+    func deletePlannedRoute(id: String) async throws { try await delete("v1/routes/\(id)") }
+
     func addAscent(_ ascent: ManualAscent) async throws -> Ascent { try await post("v1/ascents", body: ascent) }
 
     // MARK: Proveedores (Polar)

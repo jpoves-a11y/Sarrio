@@ -15,6 +15,7 @@ final class AppServices {
     let sync: ActivitySync
     let session: SessionStore
     let library: LibraryStore
+    let plannedRoutes: PlannedRoutesStore
     let achievements: AchievementsStore
     let social: SocialStore
     let deepLinks = DeepLinks()
@@ -32,7 +33,9 @@ final class AppServices {
         self.healthKit = healthKit
         self.sync = sync
         self.session = SessionStore(api: api)
-        self.library = LibraryStore(api: api, sync: sync)
+        let plannedRoutes = PlannedRoutesStore(api: api, peakPackStore: peakPackStore)
+        self.plannedRoutes = plannedRoutes
+        self.library = LibraryStore(api: api, sync: sync, plannedRoutes: plannedRoutes)
         self.achievements = AchievementsStore(api: api)
         self.social = SocialStore(api: api)
         // Al desbloquear el iPhone, la sincronización con Salud que quedó pendiente

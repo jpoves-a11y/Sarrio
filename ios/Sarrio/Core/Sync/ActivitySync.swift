@@ -46,14 +46,6 @@ actor ActivitySync {
 
     // MARK: - Archivos
 
-    /// Importa un archivo elegido por el usuario o abierto desde otra app.
-    func importFile(at url: URL) async throws -> Outcome {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
-        return try await importFile(data: data, name: url.deletingPathExtension().lastPathComponent, fileExtension: url.pathExtension)
-    }
-
     func importFile(data: Data, name: String?, fileExtension: String, bulk: Bool = false) async throws -> Outcome {
         let format = TrackFileFormat(fileExtension: fileExtension) ?? TrackFileFormat(sniffing: data)
         guard let format else { throw SyncError.unsupportedFile(fileExtension) }
@@ -100,28 +92,6 @@ actor ActivitySync {
         progress.current = nil
         await report?(progress)
         if outcomes.contains(where: \.isNew) { notifyChange() }
-        return (outcomes, failures)
-    }
-
-    /// Procesa lo que haya dejado la Share Extension. Los archivos que fallan se descartan (y se informa).
-    /// Los ZIP de Strava no pasan por aquí: van por `importStravaExport`, con su progreso.
-    func processSharedInbox() async -> (outcomes: [Outcome], failures: [String]) {
-        var outcomes: [Outcome] = []
-        var failures: [String] = []
-        for file in SharedInbox.pendingFiles() where !SharedInbox.isArchive(file) {
-            do {
-                let data = try Data(contentsOf: file)
-                outcomes.append(try await importFile(data: data, name: SharedInbox.originalName(of: file), fileExtension: file.pathExtension))
-                SharedInbox.remove(file)
-            } catch is URLError {
-                // Sin conexión: se deja en la bandeja para la próxima vez.
-                break
-            } catch {
-                failures.append("\(SharedInbox.originalName(of: file)): \(error.localizedDescription)")
-                SharedInbox.remove(file)
-            }
-        }
-        if !outcomes.isEmpty { notifyChange() }
         return (outcomes, failures)
     }
 
