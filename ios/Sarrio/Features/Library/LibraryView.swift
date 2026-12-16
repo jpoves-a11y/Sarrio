@@ -121,7 +121,9 @@ struct LibraryView: View {
                 .accessibilityLabel("Agrupar y ordenar tus picos")
             }
             ForEach(Array(store.peakShelves.enumerated()), id: \.element.shelf.id) { index, entry in
-                PeakShelfView(shelf: entry.shelf, rows: entry.rows, defaultExpanded: index == 0)
+                // Por cordillera, su perfil real; agrupados de otra forma (o «Otras zonas»), la estándar
+                PeakShelfView(shelf: entry.shelf, rows: entry.rows, defaultExpanded: index == 0,
+                              realProfile: store.grouping == .range && entry.shelf.title != PeakShelves.otherRanges)
             }
         }
         .animation(Theme.Motion.spring, value: store.grouping)
@@ -243,16 +245,26 @@ private struct HeroStat: View {
 // MARK: - Estantes
 
 /// Un estante de «Tus picos»: su silueta (también plegado) y sus picos, los 6 primeros y «Ver los N».
+/// La silueta de una cordillera es su perfil real (en cuanto está: `RangeProfileStore`); la de los
+/// demás, una cordillera estándar con el carácter de su altitud.
 private struct PeakShelfView: View {
     var shelf: PeakShelves.Shelf
     var rows: [PeakShelfRow]
     var defaultExpanded: Bool
+    var realProfile: Bool
     @State private var showsAll = false
     private static let preview = 6
+    private var profiles: RangeProfileStore { .shared }
+
+    private var profileKey: String { RangeProfileStore.key(for: shelf.items) }
 
     var body: some View {
         Shelf(id: "peaks.\(shelf.id)", title: shelf.title, summary: summary, defaultExpanded: defaultExpanded) {
-            ShelfSilhouetteView(peaks: shelf.items.map { (ele: $0.ele, lon: $0.lon) })
+            silhouette
+                .task(id: realProfile ? profileKey : "") {
+                    guard realProfile else { return }
+                    profiles.request(key: profileKey, peaks: shelf.items.map { RangeProfile.Peak(lat: $0.lat, lon: $0.lon, ele: $0.ele) })
+                }
         } content: {
             ForEach(showsAll ? rows : Array(rows.prefix(Self.preview))) { row in
                 NavigationLink { PeakDetailView(group: row.full) } label: { PeakCard(group: row.shown) }
@@ -270,6 +282,21 @@ private struct PeakShelfView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// Por cordillera, su perfil real en cuanto está (con un fundido desde la estándar); si no, la
+    /// cordillera estándar.
+    private var silhouette: some View {
+        let real = realProfile ? profiles.drawing(for: profileKey) : nil
+        return ZStack {
+            if let real {
+                ShelfSilhouetteView(drawing: real)
+                    .transition(.opacity)
+            } else {
+                ShelfSilhouetteView(drawing: profiles.standard(id: shelf.id, highest: shelf.highest))
+                    .transition(.opacity)
             }
         }
     }

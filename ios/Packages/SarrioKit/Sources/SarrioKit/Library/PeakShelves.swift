@@ -34,14 +34,16 @@ public enum PeakShelves {
         public var name: String
         public var ele: Double?
         public var range: String?
+        public var lat: Double
         public var lon: Double
         public var ascents: [Date]
 
-        public init(id: Int64, name: String, ele: Double?, range: String?, lon: Double, ascents: [Date]) {
+        public init(id: Int64, name: String, ele: Double?, range: String?, lat: Double = 0, lon: Double, ascents: [Date]) {
             self.id = id
             self.name = name
             self.ele = ele
             self.range = range
+            self.lat = lat
             self.lon = lon
             self.ascents = ascents
         }
@@ -155,56 +157,5 @@ public enum PeakShelves {
             if byName != .orderedSame { return byName == .orderedAscending }
             return a.id < b.id
         }
-    }
-}
-
-/// La silueta de un estante: sus picos de oeste a este, cada uno a su altura, como una sierra vista
-/// de lado. En 0…1 (x a lo ancho, y hacia arriba).
-public enum ShelfSilhouette {
-    public struct Point: Sendable, Equatable {
-        public var x: Double
-        public var y: Double
-
-        public init(x: Double, y: Double) {
-            self.x = x
-            self.y = y
-        }
-    }
-
-    /// Las cimas de la silueta, de oeste a este: como mucho `maxPeaks` (las más altas). La más alta
-    /// llega a 1 y la más baja a `minHeight`; sin diferencias de altitud, todas a 1.
-    public static func summits(_ peaks: [(ele: Double?, lon: Double)], maxPeaks: Int = 24, minHeight: Double = 0.3) -> [Point] {
-        guard !peaks.isEmpty, maxPeaks > 0 else { return [] }
-        let known = peaks.compactMap(\.ele)
-        let lowest = known.min() ?? 0
-        let chosen = peaks
-            .map { (ele: $0.ele ?? lowest, lon: $0.lon) }
-            .sorted { $0.ele > $1.ele }
-            .prefix(maxPeaks)
-            .sorted { $0.lon < $1.lon }
-        let lo = chosen.map(\.ele).min() ?? 0, hi = chosen.map(\.ele).max() ?? 0
-        let count = Double(chosen.count)
-        return chosen.enumerated().map { index, peak in
-            let height = hi - lo < 1 ? 1 : minHeight + (1 - minHeight) * (peak.ele - lo) / (hi - lo)
-            return Point(x: (Double(index) + 0.5) / count, y: height)
-        }
-    }
-
-    /// La línea entera: sale del suelo a la izquierda, sube a cada cima, baja a un valle entre cada
-    /// dos (al `valley` de la más baja de las dos) y vuelve al suelo a la derecha.
-    public static func outline(_ peaks: [(ele: Double?, lon: Double)], maxPeaks: Int = 24, minHeight: Double = 0.3,
-                               valley: Double = 0.42) -> [Point] {
-        let tops = summits(peaks, maxPeaks: maxPeaks, minHeight: minHeight)
-        guard !tops.isEmpty else { return [] }
-        var points = [Point(x: 0, y: 0)]
-        for (index, top) in tops.enumerated() {
-            if index > 0 {
-                let previous = tops[index - 1]
-                points.append(Point(x: (previous.x + top.x) / 2, y: min(previous.y, top.y) * valley))
-            }
-            points.append(top)
-        }
-        points.append(Point(x: 1, y: 0))
-        return points
     }
 }

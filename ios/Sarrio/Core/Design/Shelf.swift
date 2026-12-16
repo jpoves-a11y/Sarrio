@@ -103,25 +103,62 @@ extension Shelf where Peek == EmptyView {
     }
 }
 
-/// La silueta de un estante de picos: sus cimas de oeste a este, cada una a su altura, en línea
-/// fina de acento con un relleno muy suave (`SarrioKit.ShelfSilhouette`).
+/// La silueta de un estante de picos (`SarrioKit.ShelfSilhouette`): la sierra en línea fina de acento
+/// con un relleno suave, la de detrás más clara, la nieve de las cimas altas y tus cimas marcadas.
 struct ShelfSilhouetteView: View {
-    var peaks: [(ele: Double?, lon: Double)]
-    var height: CGFloat = 30
+    var drawing: ShelfSilhouette.Drawing
+    var height: CGFloat = 46
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let points = ShelfSilhouette.outline(peaks)
+        let drawing = self.drawing
+        let snowColor = scheme == .dark ? Color(white: 0.92) : .white
         Canvas { context, size in
-            guard points.count > 1 else { return }
-            var line = Path()
-            for (index, point) in points.enumerated() {
-                let p = CGPoint(x: point.x * size.width, y: size.height - point.y * (size.height - 1.5))
-                if index == 0 { line.move(to: p) } else { line.addLine(to: p) }
+            func point(_ p: ShelfSilhouette.Point) -> CGPoint {
+                CGPoint(x: p.x * size.width, y: size.height - p.y * (size.height - 1.5))
             }
-            var fill = line
-            fill.closeSubpath()
-            context.fill(fill, with: .color(Theme.Colors.accent.opacity(0.12)))
-            context.stroke(line, with: .color(Theme.Colors.accent), style: StrokeStyle(lineWidth: 1.2, lineCap: .butt, lineJoin: .miter))
+            func line(_ points: [ShelfSilhouette.Point]) -> Path {
+                var path = Path()
+                for (index, p) in points.enumerated() {
+                    if index == 0 { path.move(to: point(p)) } else { path.addLine(to: point(p)) }
+                }
+                return path
+            }
+            func area(_ points: [ShelfSilhouette.Point]) -> Path {
+                var path = line(points)
+                path.addLine(to: CGPoint(x: size.width, y: size.height))
+                path.addLine(to: CGPoint(x: 0, y: size.height))
+                path.closeSubpath()
+                return path
+            }
+            let shelf = Theme.Colors.groupedBackground
+            let accent = Theme.Colors.accent
+            let stroke = StrokeStyle(lineWidth: 1.2, lineCap: .butt, lineJoin: .miter, miterLimit: 6)
+            // Detrás, más clara (tapada luego por la de delante)
+            if drawing.back.count > 1 {
+                let back = area(drawing.back)
+                context.fill(back, with: .color(shelf))
+                context.fill(back, with: .color(accent.opacity(0.06)))
+                context.stroke(line(drawing.back), with: .color(accent.opacity(0.3)), lineWidth: 0.8)
+            }
+            guard drawing.line.count > 1 else { return }
+            let front = area(drawing.line)
+            context.fill(front, with: .color(shelf))
+            context.fill(front, with: .color(accent.opacity(0.13)))
+            for cap in drawing.snow where cap.count > 2 {
+                var path = line(cap)
+                path.closeSubpath()
+                context.fill(path, with: .color(snowColor))
+                context.stroke(path, with: .color(accent.opacity(0.5)), lineWidth: 0.6)
+            }
+            context.stroke(line(drawing.line), with: .color(accent), style: stroke)
+            // Tus cimas, sobre la línea (la más alta, un poco mayor)
+            let top = drawing.dots.map(\.y).max()
+            for dot in drawing.dots {
+                let c = point(dot), r: CGFloat = dot.y == top ? 2.8 : 2.1
+                context.fill(Path(ellipseIn: CGRect(x: c.x - r - 1.1, y: c.y - r - 1.1, width: (r + 1.1) * 2, height: (r + 1.1) * 2)), with: .color(shelf))
+                context.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(accent))
+            }
         }
         .frame(height: height)
         .padding(.top, 10)

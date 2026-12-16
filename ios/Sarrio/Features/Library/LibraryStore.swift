@@ -75,7 +75,7 @@ final class LibraryStore {
         let byId = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let items = groups.map { group in
             PeakShelves.Item(id: group.id, name: group.peak.displayName, ele: group.peak.ele, range: group.peak.range,
-                             lon: group.peak.lon, ascents: group.ascents.map(\.summitedAt))
+                             lat: group.peak.lat, lon: group.peak.lon, ascents: group.ascents.map(\.summitedAt))
         }
         return PeakShelves.shelves(items, by: grouping, order: shelfOrder).map { shelf in
             let rows = shelf.items.compactMap { item -> PeakShelfRow? in

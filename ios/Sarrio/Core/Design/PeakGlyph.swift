@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Distintivo del pico: un monte de línea fina en el color de acento que crece con su altitud (con
-/// nieve en la cima desde 3.000 m) y, debajo, un punto por cada vez que lo has subido (desde 6, «×N»).
+/// Distintivo del pico: un monte con forma de montaña de verdad, en línea fina de acento, que crece con
+/// su altitud (con nieve en la cima desde 3.000 m) y, debajo, un punto por cada vez que lo has subido
+/// (desde 6, «×N»).
 /// Sin fondos ni degradados: contorno de acento y un relleno muy suave.
 struct PeakBadge: View {
     var count: Int
@@ -45,58 +46,66 @@ struct PeakBadge: View {
     }
 }
 
-/// Un monte de línea: la cima principal y un hombro a su izquierda, de pie sobre la base del
-/// recuadro, a `heightFraction` de su alto. Con `snow`, la cima nevada (blanca, con un borde dentado).
+/// Un monte de línea con forma de montaña de verdad (a juego con la silueta de los estantes): la cima
+/// principal algo a la derecha, una antecima a la izquierda, un collado y roca en las crestas, de pie
+/// sobre la base del recuadro y a `heightFraction` de su alto. Con `snow`, la cima nevada, con lenguas
+/// que bajan por las canales.
 struct MountainGlyph: View {
     var heightFraction: Double
     var snow = false
     var lineWidth: CGFloat = 1.3
 
+    /// El contorno: x de 0 a 1 a lo ancho; y de 0 en la base a 1 en la cima.
+    private static let outline: [(x: Double, y: Double)] = [
+        (0.00, 0.00), (0.08, 0.14), (0.13, 0.22), (0.17, 0.34), (0.21, 0.42), (0.25, 0.55), (0.28, 0.51),
+        (0.31, 0.58), (0.35, 0.50), (0.39, 0.53), (0.44, 0.66), (0.48, 0.74), (0.52, 0.84), (0.55, 0.93),
+        (0.58, 1.00), (0.61, 0.92), (0.64, 0.89), (0.68, 0.78), (0.72, 0.70), (0.76, 0.62), (0.80, 0.50),
+        (0.86, 0.36), (0.92, 0.20), (1.00, 0.00),
+    ]
+    /// Lo que bajan las lenguas de nieve bajo su línea (en la misma escala), de derecha a izquierda.
+    private static let tongues: [Double] = [0.12, 0.02, 0.09, 0.0, 0.07]
+    private static let snowLine = 0.72
+
     var body: some View {
         Canvas { context, size in
-            let w = size.width, h = size.height
-            let base = h - lineWidth / 2
-            let top = base - (h - lineWidth) * min(1, max(0.1, heightFraction))
-            let peakH = base - top
-            let apex = CGPoint(x: w * 0.6, y: top)
-            let shoulder = CGPoint(x: w * 0.3, y: base - peakH * 0.56)
-            let col = CGPoint(x: w * 0.41, y: base - peakH * 0.42)
-
+            let lw = lineWidth
+            let height = (size.height - lw) * min(1, max(0.1, heightFraction))
+            func point(_ x: Double, _ y: Double) -> CGPoint {
+                CGPoint(x: lw / 2 + x * (size.width - lw), y: size.height - lw / 2 - y * height)
+            }
             var outline = Path()
-            outline.move(to: CGPoint(x: lineWidth / 2, y: base))
-            outline.addLine(to: shoulder)
-            outline.addLine(to: col)
-            outline.addLine(to: apex)
-            outline.addLine(to: CGPoint(x: w - lineWidth / 2, y: base))
+            for (index, p) in Self.outline.enumerated() {
+                if index == 0 { outline.move(to: point(p.x, p.y)) } else { outline.addLine(to: point(p.x, p.y)) }
+            }
             var fill = outline
             fill.closeSubpath()
             context.fill(fill, with: .color(Theme.Colors.accent.opacity(0.14)))
 
             if snow {
-                // La nieve: el tercio de arriba de la cima, con el borde de abajo dentado
-                let depth = peakH * 0.3
-                // Cuánto se mueve cada ladera en x por cada punto que se baja (la izquierda, hacia el collado)
-                let leftSlope = (col.x - apex.x) / max(1, col.y - apex.y)
-                let rightSlope = (w - lineWidth / 2 - apex.x) / max(1, base - apex.y)
-                let y = apex.y + depth
-                let left = CGPoint(x: apex.x + depth * leftSlope, y: y)
-                let right = CGPoint(x: apex.x + depth * rightSlope, y: y)
+                // La nieve: lo que queda por encima de la línea de nieve alrededor de la cima
+                let points = Self.outline
+                guard let top = points.indices.max(by: { points[$0].y < points[$1].y }) else { return }
+                var a = top, b = top
+                while a > 0, points[a - 1].y > Self.snowLine { a -= 1 }
+                while b < points.count - 1, points[b + 1].y > Self.snowLine { b += 1 }
+                func cross(_ p: (x: Double, y: Double), _ q: (x: Double, y: Double)) -> (x: Double, y: Double) {
+                    let t = (Self.snowLine - p.y) / (q.y - p.y)
+                    return (p.x + (q.x - p.x) * t, Self.snowLine)
+                }
+                let left = cross(points[a - 1], points[a]), right = cross(points[b], points[b + 1])
                 var cap = Path()
-                cap.move(to: apex)
-                cap.addLine(to: right)
-                let teeth = 3
-                for i in 1...teeth {
-                    let t = CGFloat(i) / CGFloat(teeth)
-                    let x = right.x + (left.x - right.x) * t
-                    let mid = right.x + (left.x - right.x) * (t - 0.5 / CGFloat(teeth))
-                    cap.addLine(to: CGPoint(x: mid, y: y - depth * 0.28))
-                    cap.addLine(to: CGPoint(x: x, y: y))
+                cap.move(to: point(left.x, left.y))
+                for i in a...b { cap.addLine(to: point(points[i].x, points[i].y)) }
+                cap.addLine(to: point(right.x, right.y))
+                for (k, tongue) in Self.tongues.enumerated() {
+                    let u = Double(k + 1) / Double(Self.tongues.count + 1)
+                    cap.addLine(to: point(right.x + (left.x - right.x) * u, Self.snowLine - tongue))
                 }
                 cap.closeSubpath()
                 context.fill(cap, with: .color(.white))
-                context.stroke(cap, with: .color(Theme.Colors.accent), style: StrokeStyle(lineWidth: lineWidth * 0.7, lineJoin: .miter))
+                context.stroke(cap, with: .color(Theme.Colors.accent), style: StrokeStyle(lineWidth: lw * 0.6, lineJoin: .miter))
             }
-            context.stroke(outline, with: .color(Theme.Colors.accent), style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt, lineJoin: .miter))
+            context.stroke(outline, with: .color(Theme.Colors.accent), style: StrokeStyle(lineWidth: lw, lineCap: .butt, lineJoin: .miter))
         }
     }
 }
