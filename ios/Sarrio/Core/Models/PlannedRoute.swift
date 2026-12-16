@@ -25,6 +25,15 @@ struct PlannedRoute: Codable, Hashable, Sendable, Identifiable {
     var bbox: Box?
     var peaks: [PeakRef]
     var createdAt: Date
+    /// `file` (un GPX importado) o `designed` (diseñada en Sarrio, editable).
+    var origin: String?
+    var updatedAt: Date?
+    /// Diseñadas: sus puntos de paso (solo en el detalle).
+    var waypoints: [RouteDesign.Waypoint]?
+    /// Diseñadas: terreno, dificultad, avisos… (solo en el detalle).
+    var stats: RouteStats?
+
+    var isDesigned: Bool { origin == "designed" }
 
     var sport: SportType { SportType(rawValue: sportType) ?? .hiking }
     var displayTitle: String { title ?? peaks.max(by: { ($0.ele ?? 0) < ($1.ele ?? 0) })?.displayName ?? "Ruta sin nombre" }

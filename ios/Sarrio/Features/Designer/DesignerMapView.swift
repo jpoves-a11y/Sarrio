@@ -1,0 +1,499 @@
+import CoreLocation
+import MapboxMaps
+import SarrioKit
+import SwiftUI
+import UIKit
+
+/// El mapa del diseñador: en 3D con el mapa de Ajustes del mapa y, encima,
+/// - la red de senderos de la zona (senderos, pistas y caminos; privados en rojo; rutas señalizadas resaltadas);
+/// - la ruta, coloreada por pendiente, superficie o tipo de camino (sin camino: discontinua);
+/// - los puntos de paso numerados, que se arrastran;
+/// - las banderas de las cimas, los aparcamientos («P») y los sitios útiles junto a la ruta.
+/// Tocar el mapa añade un punto; tocar la ruta mete uno en medio.
+struct DesignerMapView: UIViewRepresentable {
+    var center: CLLocationCoordinate2D
+    var overlay: TrailOverlay?
+    var overlayVersion: Int
+    var showTrails: Bool
+    var peaks: [Peak]
+    var waypoints: [RouteDesign.Waypoint]
+    var route: DesignedRoute?
+    var track: [TrackPoint]
+    var trackSegments: [SegmentInfo]
+    var colorMode: RouteDesignerModel.ColorMode
+    var resultVersion: Int
+    var scrubPoint: GeoPoint?
+    var fitToken: Int
+    var onTapMap: (CLLocationCoordinate2D) -> Void
+    var onTapRoute: (CLLocationCoordinate2D) -> Void
+    var onTapPeak: (Peak) -> Void
+    var onTapPlace: (TrailPlace) -> Void
+    var onMoveWaypoint: (UUID, CLLocationCoordinate2D) -> Void
+    var onIdle: (CLLocationCoordinate2D) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> MapView {
+        let mapView = ReplayScene.makeMapView(frame: .zero)
+        ReplayScene.setInteractive(true, on: mapView)
+        mapView.mapboxMap.setCamera(to: CameraOptions(center: center, zoom: 12.8, bearing: 0, pitch: 45))
+        context.coordinator.parent = self
+        context.coordinator.attach(to: mapView)
+        return mapView
+    }
+
+    func updateUIView(_ mapView: MapView, context: Context) {
+        let coordinator = context.coordinator
+        let previous = coordinator.parent
+        coordinator.parent = self
+        coordinator.update(previous: previous)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var parent: DesignerMapView?
+        private weak var mapView: MapView?
+        private var cancelables: [AnyCancelable] = []
+        private var styleReady = false
+        private var drawnOverlay = -1
+        private var drawnResult = -1
+        private var drawnMarkers = ""
+        private var drawnFit = -1
+        private var markers: [ViewAnnotation] = []
+        private var scrubAnnotation: ViewAnnotation?
+        private var peakOfView: [ObjectIdentifier: Peak] = [:]
+        private var placeOfView: [ObjectIdentifier: TrailPlace] = [:]
+        private var waypointOfView: [ObjectIdentifier: (id: UUID, annotation: ViewAnnotation)] = [:]
+
+        private enum Id {
+            static let routeFull = "designer-route-full"
+            static let routePieces = "designer-route-pieces"
+            static let missing = "designer-missing"
+            static let casing = "designer-route-casing"
+            static let gradient = "designer-route-gradient"
+            static let pieces = "designer-route-pieces-line"
+            static let missingLine = "designer-missing-line"
+            static func trail(_ layer: TrailOverlay.Layer) -> String { "designer-trails-\(layer.rawValue)" }
+        }
+
+        func attach(to mapView: MapView) {
+            self.mapView = mapView
+            let look = MapLook.current
+            mapView.mapboxMap.loadStyle(look.styleURI) { [weak self, weak mapView] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let mapView, let map = mapView.mapboxMap else { return }
+                    MapDecor.prepare(map, look: look, detail: true)
+                    self.styleReady = true
+                    self.drawnOverlay = -1
+                    self.drawnResult = -1
+                    self.update(previous: nil)
+                }
+            }
+            cancelables.append(mapView.gestures.onMapTap.observe { [weak self] context in
+                MainActor.assumeIsolated { self?.tapped(at: context.point, coordinate: context.coordinate) }
+            })
+            cancelables.append(mapView.mapboxMap.onMapIdle.observe { [weak self, weak mapView] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let mapView else { return }
+                    self.parent?.onIdle(mapView.mapboxMap.cameraState.center)
+                }
+            })
+        }
+
+        func update(previous: DesignerMapView?) {
+            guard let parent, let mapView else { return }
+            if styleReady {
+                if drawnOverlay != parent.overlayVersion { drawOverlay() }
+                setTrailsVisible(parent.showTrails)
+                if drawnResult != parent.resultVersion { drawRoute() }
+            }
+            let markersKey = "\(parent.waypoints.map { "\($0.id)\($0.lat),\($0.lon)\($0.kind)" })|\(parent.peaks.map(\.id))|\(parent.overlayVersion)|\(parent.resultVersion)"
+            if markersKey != drawnMarkers {
+                drawnMarkers = markersKey
+                drawMarkers(on: mapView)
+            }
+            drawScrub(on: mapView)
+            if drawnFit != parent.fitToken {
+                drawnFit = parent.fitToken
+                fit()
+            }
+        }
+
+        // MARK: Toques
+
+        private func tapped(at point: CGPoint, coordinate: CLLocationCoordinate2D) {
+            guard let parent, let mapView else { return }
+            // Una bandera, un sitio o un punto atienden su propio toque
+            if let hit = mapView.hitTest(point, with: nil), isMarker(hit) { return }
+            // Cerca de la ruta (a menos de 22 pt en pantalla): un punto en medio
+            if let route = parent.route, route.points.count >= 2 {
+                let screen = route.points.map { mapView.mapboxMap.point(for: CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)) }
+                for (a, b) in zip(screen, screen.dropFirst()) where Self.distance(point, a, b) < 22 {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    parent.onTapRoute(coordinate)
+                    return
+                }
+            }
+            UISelectionFeedbackGenerator().selectionChanged()
+            parent.onTapMap(coordinate)
+        }
+
+        private func isMarker(_ view: UIView) -> Bool {
+            var current: UIView? = view
+            while let candidate = current, candidate !== mapView {
+                let id = ObjectIdentifier(candidate)
+                if peakOfView[id] != nil || placeOfView[id] != nil || waypointOfView[id] != nil { return true }
+                current = candidate.superview
+            }
+            return false
+        }
+
+        private static func distance(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+            let dx = b.x - a.x, dy = b.y - a.y
+            let length2 = dx * dx + dy * dy
+            let t = length2 > 0 ? min(1, max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2)) : 0
+            let x = a.x + t * dx - p.x, y = a.y + t * dy - p.y
+            return (x * x + y * y).squareRoot()
+        }
+
+        // MARK: Red de senderos
+
+        private func drawOverlay() {
+            guard let parent, let map = mapView?.mapboxMap, let overlay = parent.overlay else { return }
+            drawnOverlay = parent.overlayVersion
+            for layer in TrailOverlay.Layer.allCases {
+                let id = Id.trail(layer)
+                if map.layerExists(withId: id) { try? map.removeLayer(withId: id) }
+                if map.sourceExists(withId: id) { try? map.removeSource(withId: id) }
+                let lines = (overlay.lines[layer] ?? []).map { $0.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) } }
+                guard !lines.isEmpty else { continue }
+                var source = GeoJSONSource(id: id)
+                source.data = .geometry(.multiLineString(MultiLineString(lines)))
+                try? map.addSource(source)
+                var line = LineLayer(id: id, source: id)
+                line.lineCap = .constant(.round)
+                line.lineJoin = .constant(.round)
+                line.lineEmissiveStrength = .constant(1)
+                switch layer {
+                case .marked:
+                    line.lineColor = .constant(StyleColor((UIColor(named: "AccentColor") ?? .systemOrange).withAlphaComponent(0.35)))
+                    line.lineWidth = .constant(7)
+                case .path:
+                    line.lineColor = .constant(StyleColor(UIColor.white.withAlphaComponent(0.85)))
+                    line.lineWidth = .constant(1.6)
+                    line.lineDasharray = .constant([2, 1.5])
+                case .track:
+                    line.lineColor = .constant(StyleColor(UIColor.white.withAlphaComponent(0.9)))
+                    line.lineWidth = .constant(2.4)
+                case .lane:
+                    line.lineColor = .constant(StyleColor(UIColor(white: 0.82, alpha: 0.9)))
+                    line.lineWidth = .constant(2.4)
+                case .restricted:
+                    line.lineColor = .constant(StyleColor(DesignerPalette.restricted))
+                    line.lineWidth = .constant(2.6)
+                    line.lineDasharray = .constant([1, 1])
+                }
+                try? map.addLayer(line)
+            }
+            // La ruta, siempre por encima
+            drawnResult = -1
+            drawRoute()
+        }
+
+        private func setTrailsVisible(_ visible: Bool) {
+            guard let map = mapView?.mapboxMap else { return }
+            for layer in TrailOverlay.Layer.allCases where map.layerExists(withId: Id.trail(layer)) {
+                try? map.setLayerProperty(for: Id.trail(layer), property: "visibility", value: visible ? "visible" : "none")
+            }
+        }
+
+        // MARK: Ruta
+
+        private func drawRoute() {
+            guard let parent, let map = mapView?.mapboxMap else { return }
+            drawnResult = parent.resultVersion
+            for id in [Id.gradient, Id.pieces, Id.casing, Id.missingLine] where map.layerExists(withId: id) { try? map.removeLayer(withId: id) }
+            for id in [Id.routeFull, Id.routePieces, Id.missing] where map.sourceExists(withId: id) { try? map.removeSource(withId: id) }
+            let track = parent.track
+            guard track.count >= 2 else { return }
+            let coordinates = track.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+            let accent = UIColor(named: "AccentColor") ?? .systemOrange
+
+            var full = GeoJSONSource(id: Id.routeFull)
+            full.data = .geometry(.lineString(LineString(coordinates)))
+            full.lineMetrics = true
+            try? map.addSource(full)
+            var casing = LineLayer(id: Id.casing, source: Id.routeFull)
+            casing.lineColor = .constant(StyleColor(UIColor.white.withAlphaComponent(0.95)))
+            casing.lineWidth = .constant(9)
+            casing.lineCap = .constant(.round)
+            casing.lineJoin = .constant(.round)
+            casing.lineEmissiveStrength = .constant(1)
+            try? map.addLayer(casing)
+
+            if parent.colorMode == .slope {
+                var line = LineLayer(id: Id.gradient, source: Id.routeFull)
+                if let gradient = MapDecor.slopeGradient(SlopeGradient.stops(track: track)) {
+                    line.lineGradient = .expression(gradient)
+                } else {
+                    line.lineColor = .constant(StyleColor(accent))
+                }
+                line.lineWidth = .constant(5)
+                line.lineCap = .constant(.round)
+                line.lineJoin = .constant(.round)
+                line.lineEmissiveStrength = .constant(1)
+                try? map.addLayer(line)
+            } else {
+                // Trozos seguidos del mismo color
+                var features: [Feature] = []
+                var piece: [CLLocationCoordinate2D] = [coordinates[0]]
+                var pieceColor: UIColor?
+                for (i, info) in parent.trackSegments.enumerated() where i + 1 < coordinates.count {
+                    let color = parent.colorMode == .surface ? (info.kind == .offTrail ? info.kind.uiColor : info.surface.uiColor) : info.kind.uiColor
+                    if let current = pieceColor, current != color {
+                        features.append(Self.feature(piece, current))
+                        piece = [coordinates[i]]
+                    }
+                    pieceColor = color
+                    piece.append(coordinates[i + 1])
+                }
+                if let pieceColor { features.append(Self.feature(piece, pieceColor)) }
+                var pieces = GeoJSONSource(id: Id.routePieces)
+                pieces.data = .featureCollection(FeatureCollection(features: features))
+                try? map.addSource(pieces)
+                var line = LineLayer(id: Id.pieces, source: Id.routePieces)
+                line.lineColor = .expression(Exp(.toColor) { Exp(.get) { "color" } })
+                line.lineWidth = .constant(5)
+                line.lineCap = .constant(.round)
+                line.lineJoin = .constant(.round)
+                line.lineEmissiveStrength = .constant(1)
+                try? map.addLayer(line)
+            }
+
+            // Etapas sin camino: discontinuas en el color de acento
+            var missing: [[CLLocationCoordinate2D]] = []
+            for (i, info) in parent.trackSegments.enumerated() where info.missing && i + 1 < coordinates.count {
+                missing.append([coordinates[i], coordinates[i + 1]])
+            }
+            if !missing.isEmpty {
+                var source = GeoJSONSource(id: Id.missing)
+                source.data = .geometry(.multiLineString(MultiLineString(missing)))
+                try? map.addSource(source)
+                var line = LineLayer(id: Id.missingLine, source: Id.missing)
+                line.lineColor = .constant(StyleColor(accent))
+                line.lineWidth = .constant(4)
+                line.lineDasharray = .constant([1.2, 1.2])
+                line.lineEmissiveStrength = .constant(1)
+                try? map.addLayer(line)
+            }
+        }
+
+        private static func feature(_ coordinates: [CLLocationCoordinate2D], _ color: UIColor) -> Feature {
+            var feature = Feature(geometry: .lineString(LineString(coordinates)))
+            feature.properties = ["color": .string(color.hexString)]
+            return feature
+        }
+
+        // MARK: Marcadores
+
+        private func drawMarkers(on mapView: MapView) {
+            guard let parent else { return }
+            for marker in markers { marker.remove() }
+            markers = []
+            peakOfView = [:]
+            placeOfView = [:]
+            waypointOfView = [:]
+            let accent = UIColor(named: "AccentColor") ?? .systemOrange
+            let chosen = Set(parent.waypoints.compactMap(\.peakId))
+
+            // Cimas de la zona
+            for peak in parent.peaks {
+                let selected = chosen.contains(peak.id)
+                let flag = SummitFlagView(name: peak.nameEs ?? peak.name, elevation: peak.ele, scale: selected ? 1.15 : 0.85,
+                                          color: selected ? accent : .white, planted: true)
+                flag.isUserInteractionEnabled = true
+                flag.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(peakTapped(_:))))
+                peakOfView[ObjectIdentifier(flag)] = peak
+                add(flag.annotation(at: CLLocationCoordinate2D(latitude: peak.lat, longitude: peak.lon)), to: mapView)
+            }
+
+            // Aparcamientos y salidas siempre; fuentes, refugios y miradores, solo junto a la ruta
+            let nearRoute = Set(parent.route == nil ? [] : (parent.overlay?.places ?? []).filter { place in
+                parent.track.contains { Geo.distance($0.latitude, $0.longitude, place.point.lat, place.point.lon) < 300 }
+            }.map(\.id))
+            for place in parent.overlay?.places ?? [] where place.kind.isStart || nearRoute.contains(place.id) {
+                let view = PlaceMarker(kind: place.kind)
+                view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(placeTapped(_:))))
+                placeOfView[ObjectIdentifier(view)] = place
+                let annotation = ViewAnnotation(coordinate: CLLocationCoordinate2D(latitude: place.point.lat, longitude: place.point.lon), view: view)
+                annotation.allowOverlap = false
+                add(annotation, to: mapView)
+            }
+
+            // Puntos de paso, encima de todo y arrastrables
+            for (index, waypoint) in parent.waypoints.enumerated() {
+                let view = WaypointMarker(index: index, kind: waypoint.kind)
+                let annotation = ViewAnnotation(coordinate: CLLocationCoordinate2D(latitude: waypoint.lat, longitude: waypoint.lon), view: view)
+                annotation.allowOverlap = true
+                let pan = UIPanGestureRecognizer(target: self, action: #selector(waypointDragged(_:)))
+                view.addGestureRecognizer(pan)
+                waypointOfView[ObjectIdentifier(view)] = (waypoint.id, annotation)
+                add(annotation, to: mapView)
+            }
+        }
+
+        private func add(_ annotation: ViewAnnotation, to mapView: MapView) {
+            mapView.viewAnnotations.add(annotation)
+            markers.append(annotation)
+        }
+
+        @objc private func peakTapped(_ recognizer: UITapGestureRecognizer) {
+            guard let view = recognizer.view, let peak = peakOfView[ObjectIdentifier(view)] else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
+            parent?.onTapPeak(peak)
+        }
+
+        @objc private func placeTapped(_ recognizer: UITapGestureRecognizer) {
+            guard let view = recognizer.view, let place = placeOfView[ObjectIdentifier(view)] else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
+            parent?.onTapPlace(place)
+        }
+
+        @objc private func waypointDragged(_ recognizer: UIPanGestureRecognizer) {
+            guard let mapView, let view = recognizer.view, let entry = waypointOfView[ObjectIdentifier(view)] else { return }
+            let coordinate = mapView.mapboxMap.coordinate(for: recognizer.location(in: mapView))
+            switch recognizer.state {
+            case .began:
+                // Mientras se arrastra el punto, el mapa no se mueve
+                mapView.gestures.options.panEnabled = false
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                view.transform = CGAffineTransform(scaleX: 1.3, y: 1.3)
+            case .changed:
+                entry.annotation.annotatedFeature = .geometry(Point(coordinate))
+            case .ended:
+                mapView.gestures.options.panEnabled = true
+                view.transform = .identity
+                parent?.onMoveWaypoint(entry.id, coordinate)
+            default:
+                mapView.gestures.options.panEnabled = true
+                view.transform = .identity
+            }
+        }
+
+        private func drawScrub(on mapView: MapView) {
+            guard let point = parent?.scrubPoint else {
+                scrubAnnotation?.remove()
+                scrubAnnotation = nil
+                return
+            }
+            let coordinate = CLLocationCoordinate2D(latitude: point.lat, longitude: point.lon)
+            if let scrubAnnotation {
+                scrubAnnotation.annotatedFeature = .geometry(Point(coordinate))
+            } else {
+                let dot = UIView(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
+                dot.backgroundColor = UIColor(named: "AccentColor") ?? .systemOrange
+                dot.layer.cornerRadius = 8
+                dot.layer.borderColor = UIColor.white.cgColor
+                dot.layer.borderWidth = 3
+                let annotation = ViewAnnotation(coordinate: coordinate, view: dot)
+                annotation.allowOverlap = true
+                mapView.viewAnnotations.add(annotation)
+                scrubAnnotation = annotation
+            }
+        }
+
+        // MARK: Cámara
+
+        private func fit() {
+            guard let parent, let mapView else { return }
+            let coordinates: [CLLocationCoordinate2D]
+            if parent.track.count >= 2 {
+                coordinates = parent.track.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+            } else {
+                coordinates = parent.waypoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+            }
+            if coordinates.count >= 2, let camera = try? mapView.mapboxMap.camera(
+                for: coordinates, camera: CameraOptions(bearing: 0, pitch: 45),
+                coordinatesPadding: UIEdgeInsets(top: 110, left: 40, bottom: 260, right: 40), maxZoom: 15, offset: nil
+            ) {
+                mapView.camera.ease(to: camera, duration: 1.0)
+            } else if let only = coordinates.first {
+                mapView.camera.ease(to: CameraOptions(center: only, zoom: 13.4, pitch: 45), duration: 1.0)
+            }
+        }
+    }
+}
+
+/// Un punto de paso: la salida con un monigote, el resto numerados (las cimas en el color de acento).
+private final class WaypointMarker: UIView {
+    init(index: Int, kind: RouteDesign.Waypoint.Kind) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 30, height: 30))
+        let accent = UIColor(named: "AccentColor") ?? .systemOrange
+        let isStart = index == 0 && (kind == .start || kind == .parking)
+        backgroundColor = isStart ? UIColor(white: 0.1, alpha: 1) : kind == .summit ? accent : .white
+        layer.cornerRadius = 8
+        layer.borderColor = UIColor.white.cgColor
+        layer.borderWidth = 2.5
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.3
+        layer.shadowRadius = 4
+        layer.shadowOffset = CGSize(width: 0, height: 2)
+        if isStart {
+            let icon = UIImageView(image: UIImage(systemName: kind == .parking ? "p.square" : "figure.hiking"))
+            icon.tintColor = .white
+            icon.frame = bounds.insetBy(dx: 7, dy: 7)
+            icon.contentMode = .scaleAspectFit
+            addSubview(icon)
+        } else {
+            let label = UILabel(frame: bounds)
+            label.text = "\(index)"
+            label.textAlignment = .center
+            label.font = UIFont.sarrio(13, .bold)
+            label.textColor = kind == .summit ? .white : accent
+            addSubview(label)
+        }
+        isUserInteractionEnabled = true
+        accessibilityLabel = isStart ? "Salida" : "Punto \(index)"
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+/// Un sitio útil: aparcamiento, inicio de sendero, fuente, refugio o mirador.
+private final class PlaceMarker: UIView {
+    init(kind: TrailPlace.Kind) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
+        let symbol: String
+        let tint: UIColor
+        switch kind {
+        case .parking: symbol = "p.square.fill"; tint = UIColor(red: 0.16, green: 0.40, blue: 0.80, alpha: 1)
+        case .trailhead: symbol = "signpost.right.fill"; tint = UIColor(red: 0.30, green: 0.30, blue: 0.34, alpha: 1)
+        case .water: symbol = "drop.fill"; tint = UIColor(red: 0.20, green: 0.55, blue: 0.85, alpha: 1)
+        case .hut, .wildernessHut, .shelter: symbol = "house.fill"; tint = UIColor(red: 0.55, green: 0.35, blue: 0.22, alpha: 1)
+        case .viewpoint: symbol = "binoculars.fill"; tint = UIColor(red: 0.35, green: 0.35, blue: 0.40, alpha: 1)
+        }
+        backgroundColor = .white
+        layer.cornerRadius = 6
+        layer.shadowOpacity = 0.25
+        layer.shadowRadius = 3
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        let icon = UIImageView(image: UIImage(systemName: symbol))
+        icon.tintColor = tint
+        icon.frame = bounds.insetBy(dx: 4, dy: 4)
+        icon.contentMode = .scaleAspectFit
+        addSubview(icon)
+        isUserInteractionEnabled = true
+        accessibilityLabel = kind.title
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+private extension UIColor {
+    /// «#4f8f5a» (para las propiedades de GeoJSON).
+    var hexString: String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02x%02x%02x", Int(r * 255), Int(g * 255), Int(b * 255))
+    }
+}

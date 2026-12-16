@@ -29,20 +29,34 @@ enum FAQ {
                 answer: "Polar solo comparte lo que sincronizas con Flow después de conectar Sarrio, y de los últimos 30 días. Lo anterior, expórtalo desde Polar Flow y súbelo."
             ),
             Item(
-                question: "¿De dónde salen las rutas que traza Sarrio?",
-                answer: "De los senderos y pistas de OpenStreetMap, el mapa libre que hacen sus usuarios, y el desnivel del relieve. Revísala antes de ir: puede haber caminos cerrados, perdidos o mal dibujados."
-            ),
-            Item(
-                question: "¿Qué significan T1, T2… T6?",
-                answer: "Es la escala de dificultad SAC que usa OpenStreetMap: de T1 (senderismo) a T6 (alpinismo difícil, escalada). Sarrio no traza por tramos T5 y T6 salvo que lo permitas."
-            ),
-            Item(
                 question: "¿Cómo guardo una ruta de Wikiloc o Komoot para hacerla?",
                 answer: "Desde el ordenador es gratis: descarga el GPX en wikiloc.com o komoot.com, pásalo al iPhone y ábrelo con Sarrio; elige «La quiero hacer». En sus apps del móvil, exportar es de pago. También puedes diseñarla en Sarrio."
             ),
             Item(
                 question: "¿Y Garmin, Suunto o COROS?",
                 answer: "Hemos pedido la conexión directa y estamos esperando. Mientras, exporta la salida desde su app y compártela con Sarrio."
+            ),
+        ]),
+        Group(title: "Diseñar rutas", items: [
+            Item(
+                question: "¿Cómo diseño una ruta?",
+                answer: "Toca el mapa para poner la salida, o elige uno de los aparcamientos que te sugerimos, y después las cimas o los puntos por los que quieres pasar. Arrastra un punto para cambiar la ruta y toca la ruta para meter uno en medio. Las cifras, el terreno y los avisos se rehacen al momento."
+            ),
+            Item(
+                question: "¿Dónde quedan las rutas que diseño?",
+                answer: "Guárdala con un nombre y la tendrás en Perfil › Mis rutas y en Cumbres › Por hacer. Solo la ves tú. Desde su ficha puedes editarla, descargarla para usarla sin conexión y seguirla con el GPS."
+            ),
+            Item(
+                question: "¿Por qué sale un tramo en rojo?",
+                answer: "Según OpenStreetMap, es un camino privado o de acceso restringido, como una finca o una pista con barrera. Sarrio pasa por él si es lo más corto y te avisa de cuántos metros son; si hay otro camino, te sugiere ir sin pisarlo."
+            ),
+            Item(
+                question: "¿De dónde salen las rutas que traza Sarrio?",
+                answer: "De los senderos y pistas de OpenStreetMap, el mapa libre que hacen sus usuarios, y el desnivel del relieve. Revísala antes de ir: puede haber caminos cerrados, perdidos o mal dibujados."
+            ),
+            Item(
+                question: "¿Qué significan T1, T2… T6?",
+                answer: "Es la escala de dificultad SAC que usa OpenStreetMap: de T1 (senderismo) a T6 (alpinismo difícil, escalada). Sarrio no traza por tramos T5 y T6 salvo que lo permitas."
             ),
         ]),
         Group(title: "En la montaña", items: [

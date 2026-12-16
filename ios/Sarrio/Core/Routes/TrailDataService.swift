@@ -1,9 +1,10 @@
 import Foundation
 import SarrioKit
 
-/// Los senderos de OpenStreetMap de una zona, de la API pública Overpass (gratis, sin clave). Se
-/// guardan en el iPhone unos días: replanificar en la misma zona no vuelve a pedirlos, y sirve sin
-/// cobertura. Si un servidor está saturado se prueba el siguiente.
+/// Los senderos de OpenStreetMap de una zona (con sus rutas señalizadas, aparcamientos, fuentes,
+/// refugios y miradores), de la API pública Overpass (gratis, sin clave). Se guardan en el iPhone
+/// unos días: rediseñar en la misma zona no vuelve a pedirlos, y sirve sin cobertura. Si un servidor
+/// está saturado se prueba el siguiente.
 enum TrailDataService {
     enum Failure: LocalizedError {
         case unavailable
@@ -28,13 +29,14 @@ enum TrailDataService {
 
     private static let directory: URL = {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let dir = caches.appending(path: "trails", directoryHint: .isDirectory)
+        // v2: con rutas señalizadas y sitios útiles (las copias de antes no los tienen)
+        let dir = caches.appending(path: "trails-v2", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
 
     /// Los caminos de la caja (redondeada hacia fuera a centésimas de grado, para aprovechar la copia).
-    static func trails(south: Double, west: Double, north: Double, east: Double) async throws -> OverpassTrails.Response {
+    static func trails(south: Double, west: Double, north: Double, east: Double) async throws -> TrailData {
         let s = (south * 100).rounded(.down) / 100, w = (west * 100).rounded(.down) / 100
         let n = (north * 100).rounded(.up) / 100, e = (east * 100).rounded(.up) / 100
         guard n - s <= maxSpan, e - w <= maxSpan else { throw Failure.tooLarge }
@@ -56,8 +58,8 @@ enum TrailDataService {
             request.httpBody = Data(body.utf8)
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             // Overpass pide que las apps se identifiquen
-            request.setValue("Sarrio (iOS; planificador de rutas)", forHTTPHeaderField: "User-Agent")
-            request.timeoutInterval = 70
+            request.setValue("Sarrio (iOS; diseñador de rutas)", forHTTPHeaderField: "User-Agent")
+            request.timeoutInterval = 100
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let decoded = try? OverpassTrails.decode(data) else { continue }

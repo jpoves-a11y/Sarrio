@@ -69,7 +69,7 @@ struct PeakDetailView: View {
 
             // Cifras sin caja: solo los números
             Button { plannedRoutes.plannerRequest = .init(peak: group.peak) } label: {
-                Label("Planificar una ruta a esta cima", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                Label("Diseñar una ruta a esta cima", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
             }
             .buttonStyle(.secondary)
             .staggeredAppear(1)

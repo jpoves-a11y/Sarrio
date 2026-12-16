@@ -60,6 +60,10 @@ struct APIClient: Sendable {
         try await send("PATCH", path, body: body)
     }
 
+    func put<T: Decodable>(_ path: String, body: some Encodable) async throws -> T {
+        try await send("PUT", path, body: body)
+    }
+
     func delete(_ path: String) async throws {
         _ = try await raw("DELETE", path, body: Optional<Empty>.none)
     }
@@ -205,6 +209,11 @@ struct APIClient: Sendable {
     }
 
     func plannedRoute(id: String) async throws -> PlannedRouteDetail { try await get("v1/routes/\(id)") }
+
+    /// Guardar los cambios de una ruta diseñada (recorrido, puntos, estadísticas y nombre).
+    func updatePlannedRoute(id: String, _ upload: PlannedRouteUpload) async throws -> PlannedRouteResponse {
+        try await put("v1/routes/\(id)", body: upload)
+    }
 
     func renamePlannedRoute(id: String, title: String) async throws -> PlannedRouteResponse {
         struct Rename: Encodable { var title: String }

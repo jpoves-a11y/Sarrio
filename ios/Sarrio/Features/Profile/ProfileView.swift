@@ -4,6 +4,7 @@ struct ProfileView: View {
     @Environment(SessionStore.self) private var session
     @Environment(LibraryStore.self) private var library
     @Environment(AchievementsStore.self) private var achievements
+    @Environment(PlannedRoutesStore.self) private var plannedRoutes
     @State private var editing = false
 
     var body: some View {
@@ -22,6 +23,7 @@ struct ProfileView: View {
                 badgesShowcase
                 YearStrip()
                 activitiesSection
+                routesSection
                 Card(padding: 0) {
                     VStack(spacing: 0) {
                         NavigationRow(icon: "person.2", title: "Amigos") { FriendsView() }
@@ -141,6 +143,50 @@ struct ProfileView: View {
                 }
             }
         }
+    }
+
+    /// Las rutas guardadas (diseñadas en Sarrio o importadas). Solo las ves tú.
+    private var routesSection: some View {
+        let routes = plannedRoutes.routes
+        let climbed = Set((library.library?.ascents ?? []).map(\.peak.id))
+        return VStack(spacing: Theme.Spacing.s) {
+            HStack {
+                SectionHeader(title: "Mis rutas")
+                if routes.count > 3 {
+                    NavigationLink { MyRoutesView() } label: {
+                        Text("Ver todas").font(.sarrio(14, .semibold)).foregroundStyle(Theme.Colors.accent)
+                    }
+                }
+            }
+            .padding(.top, Theme.Spacing.s)
+            if routes.isEmpty {
+                Card(elevation: .low) {
+                    HStack(spacing: Theme.Spacing.m) {
+                        Image(systemName: "map")
+                            .font(.system(size: 22, weight: .light))
+                            .foregroundStyle(Theme.Colors.accent)
+                            .frame(width: 40)
+                        Text("Diseña rutas por senderos, con su terreno, desnivel y desde dónde salir, y guárdalas con nombre. Solo tú las ves.")
+                            .font(.sarrio(14))
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else {
+                ForEach(Array(routes.prefix(3).enumerated()), id: \.element.id) { index, route in
+                    NavigationLink { PlannedRouteDetailView(route: route) } label: {
+                        PlannedRouteCard(route: route, climbed: climbed)
+                    }
+                    .buttonStyle(.pressableCard)
+                    .staggeredAppear(index + 1)
+                }
+            }
+            Button { plannedRoutes.plannerRequest = .init() } label: {
+                Label("Diseñar una ruta", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+            }
+            .buttonStyle(.secondary)
+        }
+        .task { if plannedRoutes.routes.isEmpty { await plannedRoutes.load() } }
     }
 
     private func header(_ me: Me) -> some View {

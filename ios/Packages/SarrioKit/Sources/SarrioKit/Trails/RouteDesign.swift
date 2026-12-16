@@ -25,7 +25,7 @@ public struct RouteDesign: Codable, Sendable, Equatable {
         case trails, straight
     }
 
-    public struct Waypoint: Codable, Sendable, Equatable, Identifiable {
+    public struct Waypoint: Codable, Sendable, Hashable, Identifiable {
         public enum Kind: String, Codable, Sendable {
             case start, summit, via, parking
         }
@@ -56,6 +56,21 @@ public struct RouteDesign: Codable, Sendable, Equatable {
         public var point: GeoPoint {
             get { GeoPoint(lat: lat, lon: lon) }
             set { lat = newValue.lat; lon = newValue.lon }
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, lat, lon, kind, name, peakId, ele, mode }
+
+        /// Tolerante con lo que guarda el servidor (sin id o sin modo).
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+            lat = try c.decode(Double.self, forKey: .lat)
+            lon = try c.decode(Double.self, forKey: .lon)
+            kind = try c.decode(Kind.self, forKey: .kind)
+            name = try c.decodeIfPresent(String.self, forKey: .name)
+            peakId = try c.decodeIfPresent(Int64.self, forKey: .peakId)
+            ele = try c.decodeIfPresent(Double.self, forKey: .ele)
+            mode = (try? c.decode(LegMode.self, forKey: .mode)) ?? .trails
         }
     }
 

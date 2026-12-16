@@ -31,7 +31,15 @@ final class PlannedRoutesStore {
         isLoading = true
         defer { isLoading = false }
         do {
-            routes = try await api.plannedRoutes()
+            // La lista no trae estadísticas ni puntos: se conservan los ya cargados si la ruta no ha cambiado
+            let known = Dictionary(routes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            routes = try await api.plannedRoutes().map { route in
+                guard let old = known[route.id], old.updatedAt == route.updatedAt else { return route }
+                var merged = route
+                merged.stats = route.stats ?? old.stats
+                merged.waypoints = route.waypoints ?? old.waypoints
+                return merged
+            }
             PlannedRouteCache.saveList(routes)
             await cacheMissingTracks()
         } catch {
@@ -127,25 +135,66 @@ final class PlannedRoutesStore {
                           title: parsed.name ?? name.flatMap { $0.isEmpty ? nil : $0 })
     }
 
-    /// Guarda una ruta trazada con el planificador (la misma ruta dos veces no se duplica).
-    @discardableResult
-    func savePlanned(points: [TrackPoint], title: String?, peaks: [PeakRef]) async -> PlannedRoute? {
-        let signature = points.map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }.joined(separator: ";")
-        return await save(parsed: ParsedTrack(name: title, points: points, sport: .hiking),
-                          externalId: "plan:" + TrackFile.fingerprint(Data(signature.utf8)), title: title,
-                          peakIds: peaks.map(\.id))
-    }
-
-    /// Pedir que se abra el planificador (desde Cumbres, la ficha de un pico o «Añadir rutas»).
+    /// Pedir que se abra el diseñador (desde Cumbres, el perfil, la ficha de un pico o «Añadir rutas»).
     struct PlannerRequest: Identifiable {
         let id = UUID()
         /// La cima con la que empieza (si se abre desde su ficha).
         var peak: PeakRef?
+        /// La ruta diseñada que se edita.
+        var route: PlannedRoute?
+    }
+
+    /// Guarda una ruta diseñada (nueva, o los cambios de `editing`) con sus puntos y estadísticas.
+    func saveDesigned(points: [TrackPoint], title: String, sport: SportType, peakIds: [Int64],
+                      waypoints: [RouteDesign.Waypoint], stats: RouteStats, editing: PlannedRoute?) async -> PlannedRoute? {
+        isSaving = true
+        defer { isSaving = false }
+        do {
+            let parsed = ParsedTrack(name: title, points: points, sport: sport)
+            let summits = (try? await peakPackStore.detectSummits(in: points)) ?? []
+            var upload = PlannedRouteUpload(track: parsed, summits: summits, externalId: "design:" + UUID().uuidString,
+                                            title: title, sport: sport)
+            upload.peakIds += peakIds.filter { !upload.peakIds.contains($0) }
+            upload.origin = "designed"
+            upload.waypoints = waypoints
+            upload.stats = stats
+            let saved: PlannedRoute
+            if let editing {
+                saved = try await api.updatePlannedRoute(id: editing.id, upload).route
+                // El mapa guardado sin conexión ya no sirve para la ruta nueva
+                if offline[editing.id] != nil { removeOffline(editing) }
+            } else {
+                saved = try await api.savePlannedRoute(upload).route
+            }
+            routes.removeAll { $0.id == saved.id }
+            routes.insert(saved, at: 0)
+            PlannedRouteCache.saveList(routes)
+            let stored = (try? await api.plannedRoute(id: saved.id).points) ?? points
+            tracks[saved.id] = stored
+            PlannedRouteCache.saveTrack(stored, for: saved.id)
+            if editing == nil { justSaved = saved }
+            return saved
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Las estadísticas y los puntos de una ruta diseñada (la lista no los trae).
+    func loadDetails(_ route: PlannedRoute) async {
+        guard route.isDesigned, route.stats == nil || route.waypoints == nil,
+              let detail = try? await api.plannedRoute(id: route.id) else { return }
+        if let i = routes.firstIndex(where: { $0.id == route.id }) { routes[i] = detail.route }
+        if tracks[route.id] == nil {
+            tracks[route.id] = detail.points
+            PlannedRouteCache.saveTrack(detail.points, for: route.id)
+        }
+        PlannedRouteCache.saveList(routes)
     }
 
     var plannerRequest: PlannerRequest?
 
-    /// `peakIds`: cimas que la ruta pisa seguro (las elegidas en el planificador), además de las detectadas.
+    /// `peakIds`: cimas que la ruta pisa seguro, además de las detectadas.
     private func save(parsed: ParsedTrack, externalId: String, title: String?, peakIds: [Int64] = []) async -> PlannedRoute? {
         isSaving = true
         defer { isSaving = false }

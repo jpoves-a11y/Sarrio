@@ -68,9 +68,9 @@ struct MainTabView: View {
         .fullScreenCover(isPresented: $navigation.isPresented) {
             RouteNavigationView()
         }
-        // Planificar una ruta (desde Cumbres, la ficha de un pico o «Añadir rutas»)
+        // Diseñar o editar una ruta (desde Cumbres, el perfil, la ficha de un pico o «Añadir rutas»)
         .fullScreenCover(item: $plannedRoutes.plannerRequest) { request in
-            RoutePlannerView(request: request)
+            RouteDesignerView(request: request)
         }
         // Una salida grabada que quedó sin guardar (iOS cerró la app a mitad)
         .sheet(item: Binding(

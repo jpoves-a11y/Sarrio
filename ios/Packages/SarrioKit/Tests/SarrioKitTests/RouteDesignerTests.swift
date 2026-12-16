@@ -288,3 +288,14 @@ private func design(_ points: [GeoPoint], ending: RouteDesign.Ending = .sameWay,
         #expect(RouteFormat.duration(45 * 60) == "45 min")
     }
 }
+
+@Suite struct RouteDesignCodingTests {
+    @Test func readsWaypointsWithoutIdOrMode() throws {
+        let json = #"[{"id":null,"lat":42.1,"lon":0.5,"kind":"summit","name":"Aneto","peakId":7,"ele":3404,"mode":null}]"#
+        let waypoints = try JSONDecoder().decode([RouteDesign.Waypoint].self, from: Data(json.utf8))
+        #expect(waypoints[0].mode == .trails)
+        #expect(waypoints[0].peakId == 7)
+        let again = try JSONDecoder().decode([RouteDesign.Waypoint].self, from: JSONEncoder().encode(waypoints))
+        #expect(again == waypoints)
+    }
+}

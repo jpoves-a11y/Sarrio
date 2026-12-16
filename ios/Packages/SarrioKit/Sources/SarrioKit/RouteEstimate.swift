@@ -81,6 +81,12 @@ public struct PlannedRouteUpload: Codable, Sendable, Equatable {
     public var elevLossM: Double
     public var track: [[Double?]]
     public var peakIds: [Int64]
+    /// `designed` para las rutas diseñadas en Sarrio (nil: un archivo).
+    public var origin: String?
+    /// Diseñadas: sus puntos de paso, para volver a editarlas.
+    public var waypoints: [RouteDesign.Waypoint]?
+    /// Diseñadas: terreno, dificultad, avisos…
+    public var stats: RouteStats?
 
     public init(track parsed: ParsedTrack, summits: [DetectedSummit], externalId: String, title: String?, sport: SportType? = nil) {
         let estimate = RouteEstimate(points: parsed.points)

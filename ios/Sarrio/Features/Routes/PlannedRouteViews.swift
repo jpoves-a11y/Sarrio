@@ -102,7 +102,7 @@ struct PlannedRoutesSection: View {
                         icon: "map",
                         title: "Rutas por hacer",
                         message: "Elige una cima y desde dónde sales, y te trazamos la ruta por senderos. También puedes traer un GPX.",
-                        actionTitle: "Planificar una ruta",
+                        actionTitle: "Diseñar una ruta",
                         action: { routes.plannerRequest = .init() }
                     )
                     .padding(.top, Theme.Spacing.l)
@@ -114,7 +114,7 @@ struct PlannedRoutesSection: View {
                 HStack {
                     SectionHeader(title: "Por hacer")
                     Button { routes.plannerRequest = .init() } label: {
-                        Label("Planificar", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                        Label("Diseñar", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                             .font(.sarrio(14, .semibold))
                             .foregroundStyle(Theme.Colors.accent)
                     }
@@ -266,6 +266,7 @@ struct PlannedRouteDetailView: View {
                         .staggeredAppear(1)
                     }
                     if !current.peaks.isEmpty { peaksCard.staggeredAppear(2) }
+                    if let stats = current.stats { RouteStatsSection(stats: stats).staggeredAppear(3) }
                     Text("Tiempo estimado con el método MIDE (4 km/h en llano, 400 m/h subiendo y 600 m/h bajando), sin paradas. Tu ritmo puede ser otro.")
                         .font(.sarrio(12))
                         .foregroundStyle(Theme.Colors.textSecondary)
@@ -279,6 +280,10 @@ struct PlannedRouteDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Menu {
+                if current.isDesigned {
+                    Button { store.plannerRequest = .init(route: current) } label: { Label("Editar ruta", systemImage: "slider.horizontal.3") }
+                        .disabled(current.waypoints == nil)
+                }
                 Button { newTitle = current.title ?? ""; renaming = true } label: { Label("Cambiar nombre", systemImage: "pencil") }
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Borrar ruta", systemImage: "trash") }
             } label: {
@@ -347,31 +352,44 @@ struct PlannedRouteDetailView: View {
             }
         }
         .task { await load() }
+        .task { await store.loadDetails(current) }
+        // Editada en el diseñador: el recorrido nuevo
+        .onChange(of: current.updatedAt) { _, _ in Task { await load() } }
         .task { await store.refreshOfflineSize(current) }
     }
 
     // MARK: Iniciar y vuelo
 
     private var actions: some View {
-        HStack(spacing: Theme.Spacing.s) {
-            Button {
-                if navigation.isActive {
-                    navigation.isPresented = true
-                } else if safetyAccepted {
-                    Task { await navigation.start(route: current, points: points) }
-                } else {
-                    showsSafety = true
+        VStack(spacing: Theme.Spacing.s) {
+            HStack(spacing: Theme.Spacing.s) {
+                Button {
+                    if navigation.isActive {
+                        navigation.isPresented = true
+                    } else if safetyAccepted {
+                        Task { await navigation.start(route: current, points: points) }
+                    } else {
+                        showsSafety = true
+                    }
+                } label: {
+                    Label(navigation.isActive && navigation.route?.id == current.id ? "Volver a la ruta" : "Iniciar ruta", systemImage: "figure.hiking")
                 }
-            } label: {
-                Label(navigation.isActive && navigation.route?.id == current.id ? "Volver a la ruta" : "Iniciar ruta", systemImage: "figure.hiking")
+                .buttonStyle(.primary)
+                .disabled(points.count < 2 || (navigation.isActive && navigation.route?.id != current.id))
+                Button { showsFlyover = true } label: {
+                    Label("Ver el vuelo", systemImage: "view.3d")
+                }
+                .buttonStyle(.secondary)
+                .disabled(points.count < 2)
             }
-            .buttonStyle(.primary)
-            .disabled(points.count < 2 || (navigation.isActive && navigation.route?.id != current.id))
-            Button { showsFlyover = true } label: {
-                Label("Ver el vuelo", systemImage: "view.3d")
+            // Las diseñadas en Sarrio se pueden editar
+            if current.isDesigned {
+                Button { store.plannerRequest = .init(route: current) } label: {
+                    Label("Editar ruta", systemImage: "slider.horizontal.3")
+                }
+                .buttonStyle(.secondary)
+                .disabled(current.waypoints == nil)
             }
-            .buttonStyle(.secondary)
-            .disabled(points.count < 2)
         }
         .staggeredAppear(1)
     }

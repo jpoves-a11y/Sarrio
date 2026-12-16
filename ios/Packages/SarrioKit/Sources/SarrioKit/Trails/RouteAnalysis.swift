@@ -78,8 +78,8 @@ public struct PlaceOnRoute: Sendable, Identifiable {
 }
 
 /// Lo que se guarda con la ruta (en el servidor) para enseñar su ficha sin volver a calcularla.
-public struct RouteStats: Codable, Sendable, Equatable {
-    public struct Place: Codable, Sendable, Equatable {
+public struct RouteStats: Codable, Sendable, Hashable {
+    public struct Place: Codable, Sendable, Hashable {
         public var kind: String
         public var name: String?
         public var km: Double
@@ -107,6 +107,9 @@ public struct RouteStats: Codable, Sendable, Equatable {
     public var markedRoutes: [String: Double]
     public var warnings: [String]
     public var places: [Place]
+    /// Cómo se vuelve (`RouteDesign.Ending`) y el perfil de trazado: para reabrir el diseño tal cual.
+    public var ending: String? = nil
+    public var profile: RouteProfile? = nil
 }
 
 /// Todo lo que se sabe de una ruta diseñada: cifras, repartos, avisos y sitios útiles en el camino.

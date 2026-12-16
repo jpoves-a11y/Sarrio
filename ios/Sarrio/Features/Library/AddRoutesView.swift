@@ -24,10 +24,10 @@ struct AddRoutesView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    section("Planificar", index: 1) {
+                    section("Diseñar", index: 1) {
                         Button(action: openDesigner) {
-                            RouteSourceRow(icon: "point.topleft.down.to.point.bottomright.curvepath", title: "Planificar una ruta",
-                                           detail: "Eliges desde dónde sales y las cimas; la trazamos por senderos de OpenStreetMap.") { chevron }
+                            RouteSourceRow(icon: "point.topleft.down.to.point.bottomright.curvepath", title: "Diseñar una ruta",
+                                           detail: "Por senderos y rutas señalizadas, con terreno, desnivel, aparcamientos y avisos.") { chevron }
                         }
                         .buttonStyle(.plain)
                     }
