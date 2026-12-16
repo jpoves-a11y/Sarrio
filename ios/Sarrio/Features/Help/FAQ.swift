@@ -29,6 +29,14 @@ enum FAQ {
                 answer: "Polar solo comparte lo que sincronizas con Flow después de conectar Sarrio, y de los últimos 30 días. Lo anterior, expórtalo desde Polar Flow y súbelo."
             ),
             Item(
+                question: "¿De dónde salen las rutas que traza Sarrio?",
+                answer: "De los senderos y pistas de OpenStreetMap, el mapa libre que hacen sus usuarios, y el desnivel del relieve. Revísala antes de ir: puede haber caminos cerrados, perdidos o mal dibujados."
+            ),
+            Item(
+                question: "¿Qué significan T1, T2… T6?",
+                answer: "Es la escala de dificultad SAC que usa OpenStreetMap: de T1 (senderismo) a T6 (alpinismo difícil, escalada). Sarrio no traza por tramos T5 y T6 salvo que lo permitas."
+            ),
+            Item(
                 question: "¿Cómo guardo una ruta de Wikiloc o Komoot para hacerla?",
                 answer: "Expórtala como GPX y compártela con Sarrio. Cuando te preguntemos, elige «La quiero hacer»: la tendrás en Cumbres › Por hacer, con sus cimas y el tiempo estimado."
             ),

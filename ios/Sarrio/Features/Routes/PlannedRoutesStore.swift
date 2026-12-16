@@ -111,20 +111,49 @@ final class PlannedRoutesStore {
     /// Guarda un GPX, FIT o TCX como ruta por hacer: busca sus cimas en el iPhone y la sube.
     @discardableResult
     func save(data: Data, name: String?, fileExtension: String) async -> PlannedRoute? {
-        isSaving = true
-        defer { isSaving = false }
+        let parsed: ParsedTrack
         do {
             let format = TrackFileFormat(fileExtension: fileExtension) ?? TrackFileFormat(sniffing: data)
             guard let format else { throw ActivitySync.SyncError.unsupportedFile(fileExtension) }
-            let parsed = try TrackFile.parse(data: data, format: format)
+            parsed = try TrackFile.parse(data: data, format: format)
+        } catch TrackParseError.noPoints {
+            errorMessage = ActivitySync.SyncError.noTrack.localizedDescription
+            return nil
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+        return await save(parsed: parsed, externalId: "file:" + TrackFile.fingerprint(data),
+                          title: parsed.name ?? name.flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    /// Guarda una ruta trazada con el planificador (la misma ruta dos veces no se duplica).
+    @discardableResult
+    func savePlanned(points: [TrackPoint], title: String?, peaks: [PeakRef]) async -> PlannedRoute? {
+        let signature = points.map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }.joined(separator: ";")
+        return await save(parsed: ParsedTrack(name: title, points: points, sport: .hiking),
+                          externalId: "plan:" + TrackFile.fingerprint(Data(signature.utf8)), title: title,
+                          peakIds: peaks.map(\.id))
+    }
+
+    /// Pedir que se abra el planificador (desde Cumbres, la ficha de un pico o «Añadir rutas»).
+    struct PlannerRequest: Identifiable {
+        let id = UUID()
+        /// La cima con la que empieza (si se abre desde su ficha).
+        var peak: PeakRef?
+    }
+
+    var plannerRequest: PlannerRequest?
+
+    /// `peakIds`: cimas que la ruta pisa seguro (las elegidas en el planificador), además de las detectadas.
+    private func save(parsed: ParsedTrack, externalId: String, title: String?, peakIds: [Int64] = []) async -> PlannedRoute? {
+        isSaving = true
+        defer { isSaving = false }
+        do {
             guard parsed.points.count >= 2 else { throw ActivitySync.SyncError.noTrack }
             let summits = (try? await peakPackStore.detectSummits(in: parsed.points)) ?? []
-            let upload = PlannedRouteUpload(
-                track: parsed,
-                summits: summits,
-                externalId: "file:" + TrackFile.fingerprint(data),
-                title: parsed.name ?? name.flatMap { $0.isEmpty ? nil : $0 }
-            )
+            var upload = PlannedRouteUpload(track: parsed, summits: summits, externalId: externalId, title: title)
+            upload.peakIds += peakIds.filter { !upload.peakIds.contains($0) }
             let saved = try await api.savePlannedRoute(upload).route
             routes.removeAll { $0.id == saved.id }
             routes.insert(saved, at: 0)
@@ -135,8 +164,6 @@ final class PlannedRoutesStore {
             PlannedRouteCache.saveTrack(stored, for: saved.id)
             justSaved = saved
             return saved
-        } catch TrackParseError.noPoints {
-            errorMessage = ActivitySync.SyncError.noTrack.localizedDescription
         } catch {
             errorMessage = error.localizedDescription
         }

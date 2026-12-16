@@ -8,6 +8,7 @@ struct PeakDetailView: View {
     var group: PeakGroup
     @Environment(LibraryStore.self) private var store
     @Environment(\.peakPackStore) private var peakPackStore
+    @Environment(PlannedRoutesStore.self) private var plannedRoutes
     /// Los picos que se ven desde este, con nombre
     @State private var surroundings: [Peak] = []
 
@@ -67,6 +68,12 @@ struct PeakDetailView: View {
             .staggeredAppear(0)
 
             // Cifras sin caja: solo los números
+            Button { plannedRoutes.plannerRequest = .init(peak: group.peak) } label: {
+                Label("Planificar una ruta a esta cima", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+            }
+            .buttonStyle(.secondary)
+            .staggeredAppear(1)
+
             StatRow(stats: [
                 ("Ascensiones", "\(group.ascents.count)", nil),
                 ("Primera", group.ascents.last?.summitedAt.formatted(.dateTime.year()) ?? "–", nil),

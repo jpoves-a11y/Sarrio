@@ -101,14 +101,24 @@ struct PlannedRoutesSection: View {
                     EmptyStateView(
                         icon: "map",
                         title: "Rutas por hacer",
-                        message: "Guarda aquí las rutas que quieres hacer: exporta el GPX de Wikiloc, Komoot o tu reloj y compártelo con Sarrio.",
-                        actionTitle: "Añadir una ruta",
-                        action: addRoutes
+                        message: "Elige una cima y desde dónde sales, y te trazamos la ruta por senderos. También puedes traer un GPX.",
+                        actionTitle: "Planificar una ruta",
+                        action: { routes.plannerRequest = .init() }
                     )
                     .padding(.top, Theme.Spacing.l)
+                    Button("Traer un GPX", action: addRoutes)
+                        .font(.sarrio(15, .semibold))
+                        .foregroundStyle(Theme.Colors.accent)
                 }
             } else {
-                SectionHeader(title: "Por hacer")
+                HStack {
+                    SectionHeader(title: "Por hacer")
+                    Button { routes.plannerRequest = .init() } label: {
+                        Label("Planificar", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                            .font(.sarrio(14, .semibold))
+                            .foregroundStyle(Theme.Colors.accent)
+                    }
+                }
                 ForEach(Array(routes.routes.enumerated()), id: \.element.id) { index, route in
                     NavigationLink { PlannedRouteDetailView(route: route) } label: {
                         PlannedRouteCard(route: route, climbed: climbedPeakIds, downloaded: isDownloaded(route))

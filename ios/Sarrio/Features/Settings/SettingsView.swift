@@ -125,9 +125,9 @@ private struct SourceRow: View {
 struct CreditsView: View {
     var body: some View {
         List {
-            Text("Datos de picos © OpenStreetMap contributors, disponibles bajo la Open Database License (ODbL).")
+            Text("Datos de picos y senderos © OpenStreetMap contributors, disponibles bajo la Open Database License (ODbL).")
             Text("Mapas © Mapbox, © OpenStreetMap. Imágenes satélite de los proveedores de Mapbox.")
-            Text("Relieve de Picos a la vista: Terrain Tiles de Mapzen en AWS Open Data (SRTM, GMTED2010, ETOPO1, EU-DEM de Copernicus y otras fuentes).")
+            Text("Relieve de Picos a la vista y del planificador: Terrain Tiles de Mapzen en AWS Open Data (SRTM, GMTED2010, ETOPO1, EU-DEM de Copernicus y otras fuentes).")
         }
         .navigationTitle("Créditos")
     }

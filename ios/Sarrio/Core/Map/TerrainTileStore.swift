@@ -52,6 +52,29 @@ enum TerrainTileStore {
         return ElevationModel(mosaics: mosaics)
     }
 
+    /// Solo el relieve cercano (unos 30 m por píxel) en un radio: para el perfil de una ruta trazada.
+    static func model(around lat: Double, lon: Double, radius: Double) async -> ElevationModel {
+        let keys = WebMercator.tiles(around: lat, lon: lon, radius: radius, zoom: nearZoom)
+        var tiles: [ElevationTile] = []
+        await withTaskGroup(of: ElevationTile?.self) { group in
+            var index = 0
+            while index < min(6, keys.count) {
+                let key = keys[index]
+                group.addTask { await tile(zoom: nearZoom, x: key.x, y: key.y) }
+                index += 1
+            }
+            while let result = await group.next() {
+                if let result { tiles.append(result) }
+                if index < keys.count {
+                    let key = keys[index]
+                    group.addTask { await tile(zoom: nearZoom, x: key.x, y: key.y) }
+                    index += 1
+                }
+            }
+        }
+        return ElevationModel(mosaics: ElevationMosaic(tiles: tiles).map { [$0] } ?? [])
+    }
+
     /// Una tesela: del iPhone si ya estaba, si no de la red (y se guarda).
     static func tile(zoom: Int, x: Int, y: Int) async -> ElevationTile? {
         let file = directory.appending(path: "\(zoom)-\(x)-\(y).png")

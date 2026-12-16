@@ -24,6 +24,21 @@ struct AddRoutesView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
+                    section("Planificar", index: 1) {
+                        Button {
+                            dismiss()
+                            // Cuando se haya cerrado esta hoja (no se puede abrir otra pantalla encima)
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(450))
+                                plannedRoutes.plannerRequest = .init()
+                            }
+                        } label: {
+                            RouteSourceRow(icon: "point.topleft.down.to.point.bottomright.curvepath", title: "Planificar una ruta",
+                                           detail: "Eliges desde dónde sales y las cimas; la trazamos por senderos de OpenStreetMap.") { chevron }
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     if HealthKitService.isAvailable || store.polarAvailable {
                         section("Automático", index: 1) {
                             if HealthKitService.isAvailable { healthRow }

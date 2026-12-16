@@ -26,12 +26,14 @@ struct RootView: View {
 struct MainTabView: View {
     @Environment(AchievementsStore.self) private var achievements
     @Environment(RouteNavigationSession.self) private var navigation
+    @Environment(PlannedRoutesStore.self) private var plannedRoutes
     @Environment(DeepLinks.self) private var deepLinks
     @Environment(SocialStore.self) private var social
 
     var body: some View {
         @Bindable var achievements = achievements
         @Bindable var navigation = navigation
+        @Bindable var plannedRoutes = plannedRoutes
         @Bindable var deepLinks = deepLinks
         TabView(selection: $deepLinks.tab) {
             NavigationStack { LibraryView() }
@@ -65,6 +67,10 @@ struct MainTabView: View {
         // Siguiendo una ruta por hacer (se puede minimizar: sigue en segundo plano)
         .fullScreenCover(isPresented: $navigation.isPresented) {
             RouteNavigationView()
+        }
+        // Planificar una ruta (desde Cumbres, la ficha de un pico o «Añadir rutas»)
+        .fullScreenCover(item: $plannedRoutes.plannerRequest) { request in
+            RoutePlannerView(request: request)
         }
         // Una salida grabada que quedó sin guardar (iOS cerró la app a mitad)
         .sheet(item: Binding(
