@@ -6,6 +6,7 @@ import SwiftUI
 struct GlobeView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(\.peakPackStore) private var peakPackStore
+    @Environment(PlannedRoutesStore.self) private var plannedRoutes
     @State private var selected: GlobeSelection?
     @State private var overviewToken = 0
     @State private var query = ""
@@ -30,6 +31,16 @@ struct GlobeView: View {
                     HStack {
                         summaryPill
                         Spacer()
+                        // El diseñador de rutas (con la cima elegida, si la hay)
+                        Button { plannedRoutes.plannerRequest = .init(peak: selected?.peak) } label: {
+                            RouteDesignIcon()
+                                .frame(width: 23, height: 23)
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+                                .frame(width: 40, height: 40)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(selected.map { "Diseñar una ruta a \($0.peak.displayName)" } ?? "Diseñar una ruta")
                         // «Picos a la vista»: una lupa con montes dentro
                         Button { showsPeakFinder = true } label: {
                             PeakLensIcon(lineWidth: 1.4)
