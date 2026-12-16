@@ -33,9 +33,20 @@ final class PlannedRoutesStore {
         do {
             routes = try await api.plannedRoutes()
             PlannedRouteCache.saveList(routes)
+            await cacheMissingTracks()
         } catch {
             // Sin cobertura se queda la copia; solo se avisa si no hay nada que enseñar
             if routes.isEmpty, !(error is URLError) { errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// Guarda en el iPhone los recorridos que aún no estén (pocos KB cada uno): así cualquier ruta se
+    /// puede abrir e iniciar sin cobertura, aunque no se haya abierto antes su ficha.
+    private func cacheMissingTracks() async {
+        for route in routes where tracks[route.id] == nil && PlannedRouteCache.loadTrack(for: route.id) == nil {
+            guard let points = try? await api.plannedRoute(id: route.id).points else { return }
+            tracks[route.id] = points
+            PlannedRouteCache.saveTrack(points, for: route.id)
         }
     }
 
