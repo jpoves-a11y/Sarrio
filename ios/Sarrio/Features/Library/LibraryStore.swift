@@ -88,6 +88,10 @@ final class LibraryStore {
     }
 
     func importFile(at url: URL) async {
+        if url.pathExtension.lowercased() == "zip" {
+            await importStravaExport(at: url)
+            return
+        }
         isImporting = true
         defer { isImporting = false }
         do {
@@ -104,9 +108,38 @@ final class LibraryStore {
         outcome.isNew && !outcome.ascents.isEmpty
     }
 
+    /// El ZIP de la exportación de Strava: todas las actividades, con la tarjeta de progreso.
+    /// Devuelve `false` si no ha empezado porque ya había otra importación en marcha.
+    @discardableResult
+    func importStravaExport(at url: URL) async -> Bool {
+        guard !isImportingStravaExport else { return false }
+        isImportingStravaExport = true
+        defer { isImportingStravaExport = false }
+        await withBackgroundTime {
+            do {
+                try await self.sync.importStravaExport(at: url, progress: self.report)
+            } catch {
+                self.clearProgress(of: .stravaExport)
+                self.errorMessage = error is URLError
+                    ? "Se ha cortado la conexión. Vuelve a importar el ZIP para seguir: lo que ya está subido no se duplica."
+                    : error.localizedDescription
+            }
+        }
+        await load()
+        return true
+    }
+
+    private(set) var isImportingStravaExport = false
+
     /// Archivos que ha dejado la Share Extension.
     func processSharedInbox() async {
-        guard !SharedInbox.pendingFiles().isEmpty else { return }
+        let pending = SharedInbox.pendingFiles()
+        guard !pending.isEmpty else { return }
+        // Los ZIP de Strava, de uno en uno y con su progreso
+        for archive in pending where SharedInbox.isArchive(archive) {
+            if await importStravaExport(at: archive) { SharedInbox.remove(archive) }
+        }
+        guard pending.contains(where: { !SharedInbox.isArchive($0) }) else { return }
         isImporting = true
         defer { isImporting = false }
         let result = await sync.processSharedInbox()

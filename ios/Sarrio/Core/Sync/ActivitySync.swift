@@ -22,11 +22,13 @@ actor ActivitySync {
     enum SyncError: LocalizedError {
         case unsupportedFile(String)
         case noTrack
+        case notStravaExport
 
         var errorDescription: String? {
             switch self {
-            case let .unsupportedFile(ext): "Sarrio no puede leer archivos .\(ext). Usa GPX, FIT o TCX."
+            case let .unsupportedFile(ext): "Sarrio no puede leer archivos .\(ext). Usa GPX, FIT, TCX o el ZIP de tu exportación de Strava."
             case .noTrack: "El archivo no tiene ruta GPS."
+            case .notStravaExport: "Ese ZIP no tiene actividades. Usa el archivo que te envía Strava al pedir la exportación de tu cuenta."
             }
         }
     }
@@ -62,10 +64,11 @@ actor ActivitySync {
     }
 
     /// Procesa lo que haya dejado la Share Extension. Los archivos que fallan se descartan (y se informa).
+    /// Los ZIP de Strava no pasan por aquí: van por `importStravaExport`, con su progreso.
     func processSharedInbox() async -> (outcomes: [Outcome], failures: [String]) {
         var outcomes: [Outcome] = []
         var failures: [String] = []
-        for file in SharedInbox.pendingFiles() {
+        for file in SharedInbox.pendingFiles() where !SharedInbox.isArchive(file) {
             do {
                 let data = try Data(contentsOf: file)
                 outcomes.append(try await importFile(data: data, name: SharedInbox.originalName(of: file), fileExtension: file.pathExtension))
@@ -80,6 +83,72 @@ actor ActivitySync {
         }
         if !outcomes.isEmpty { notifyChange() }
         return (outcomes, failures)
+    }
+
+    // MARK: - Exportación de Strava
+
+    private var stravaImportRunning = false
+
+    /// Importa el ZIP que Strava envía al usuario cuando pide la exportación de su cuenta: una
+    /// actividad por archivo, con el nombre y el tipo de `activities.csv`. No usa la API de Strava.
+    /// Si se corta, volver a importarlo es seguro: el servidor no duplica lo que ya tiene.
+    @discardableResult
+    func importStravaExport(at url: URL, progress report: ProgressHandler? = nil) async throws -> [Outcome] {
+        guard !stravaImportRunning else { return [] }
+        stravaImportRunning = true
+        defer { stravaImportRunning = false }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+
+        var progress = SyncProgress(source: .stravaExport)
+        await report?(progress)
+        let export: StravaExport
+        do {
+            export = try StravaExport(archive: ZipArchive(url: url))
+        } catch is StravaExport.Error {
+            throw SyncError.notStravaExport
+        } catch is ZipArchive.Error {
+            throw SyncError.notStravaExport
+        }
+        progress.begin(total: export.activities.count, sports: export.activities.map { $0.sport ?? .other })
+        await report?(progress)
+
+        var outcomes: [Outcome] = []
+        for activity in export.activities {
+            try Task.checkCancellation()
+            let sport = activity.sport ?? .other
+            progress.current = [sport.title, activity.name].compactMap { $0 }.joined(separator: " · ")
+            await report?(progress)
+            var outcome: Outcome?
+            // Un archivo dañado, sin GPS o que el servidor rechaza se salta; sin conexión se para
+            // (y se puede reanudar importando el ZIP otra vez)
+            if case let (data, format)? = try? export.track(for: activity),
+               var parsed = try? TrackFile.parse(data: data, format: format), parsed.points.count >= 2 {
+                if let csvSport = activity.sport, csvSport != .other { parsed.sport = csvSport }
+                do {
+                    outcome = try await upload(
+                        parsed,
+                        source: .file,
+                        externalId: "file:" + TrackFile.fingerprint(data),
+                        title: activity.name ?? parsed.name,
+                        bulk: true
+                    )
+                } catch let error as APIError where [400, 413, 422].contains(error.status ?? 0) {
+                    // Esa actividad no vale (ruta inválida, demasiado grande): se sigue con las demás
+                    outcome = nil
+                }
+            }
+            if let outcome { outcomes.append(outcome) }
+            progress.finishItem(outcome)
+            await report?(progress)
+            // Que la biblioteca se vaya llenando mientras tanto
+            if progress.processed % 25 == 0, outcomes.contains(where: \.isNew) { notifyChange() }
+        }
+        progress.phase = .done
+        progress.current = nil
+        await report?(progress)
+        if outcomes.contains(where: \.isNew) { notifyChange() }
+        return outcomes
     }
 
     // MARK: - Apple Health
@@ -224,7 +293,8 @@ actor ActivitySync {
         duration: TimeInterval? = nil,
         distance: Double? = nil,
         elevationGain: Double? = nil,
-        sport: SportType? = nil
+        sport: SportType? = nil,
+        bulk: Bool = false
     ) async throws -> Outcome {
         // Sin ruta solo se guardan las salidas de montaña (con sus cifras, sin mapa ni cumbres)
         let sport = sport ?? parsed.sport
@@ -243,12 +313,12 @@ actor ActivitySync {
             elevationGain: elevationGain
         )
         let response = try await api.uploadActivity(body)
-        // Cumbres: siempre al importar un archivo; de Salud o Polar, solo salidas recientes (no todo
-        // el historial en la primera sincronización)
+        // Cumbres: siempre al importar un archivo suelto; de Salud, Polar o una exportación entera,
+        // solo salidas recientes (no todo el historial de golpe)
         let created = response.created ?? true
         let recent = Date.now.timeIntervalSince(response.activity.startAt) < 7 * 86_400
         var celebrated: SummitCelebration?
-        if created, !response.ascents.isEmpty, source == .file || source == .manual || recent {
+        if created, !response.ascents.isEmpty, (source == .file && !bulk) || source == .manual || recent {
             let step = max(1, parsed.points.count / 300)
             let route = stride(from: 0, to: parsed.points.count, by: step).map {
                 SummitCelebration.Point(lat: parsed.points[$0].latitude, lon: parsed.points[$0].longitude)

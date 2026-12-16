@@ -12,6 +12,7 @@ extension UTType {
 struct LibraryView: View {
     @Environment(LibraryStore.self) private var store
     @State private var importing = false
+    @State private var showingStravaGuide = false
 
     var body: some View {
         @Bindable var store = store
@@ -58,6 +59,8 @@ struct LibraryView: View {
         .toolbar {
             Menu {
                 Button { importing = true } label: { Label("Importar archivo (GPX, FIT, TCX)", systemImage: "doc.badge.plus") }
+                Button { showingStravaGuide = true } label: { Label("Importar exportación de Strava", systemImage: "archivebox") }
+                    .disabled(store.isImportingStravaExport)
                 if store.healthConnected {
                     Button { Task { await store.syncHealth() } } label: { Label("Sincronizar Apple Health", systemImage: "arrow.triangle.2.circlepath") }
                 }
@@ -71,8 +74,13 @@ struct LibraryView: View {
             }
             .accessibilityLabel("Añadir actividad")
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.gpx, .fit, .tcx, .xml], allowsMultipleSelection: false) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.gpx, .fit, .tcx, .xml, .zip], allowsMultipleSelection: false) { result in
             if case let .success(urls) = result, let url = urls.first { Task { await store.importFile(at: url) } }
+        }
+        .sheet(isPresented: $showingStravaGuide) {
+            StravaExportGuideView()
+                .presentationDetents([.large])
+                .presentationCornerRadius(Theme.Radius.hero)
         }
         .sheet(item: $store.lastImport) { outcome in
             ImportResultView(outcome: outcome)
@@ -154,6 +162,9 @@ struct LibraryView: View {
             }
             Button { importing = true } label: { Label("Importar archivo", systemImage: "doc.badge.plus") }
                 .buttonStyle(.secondary)
+            Button { showingStravaGuide = true } label: { Label("Traer mi historial de Strava", systemImage: "archivebox") }
+                .buttonStyle(.secondary)
+                .disabled(store.isImportingStravaExport)
         }
     }
 }
@@ -415,7 +426,14 @@ private struct SyncStatusCard: View {
     }
 
     private var title: String {
-        switch progress.phase {
+        if progress.source == .stravaExport {
+            return switch progress.phase {
+            case .searching: "Abriendo tu exportación de Strava…"
+            case .processing: "Importando tu historial de Strava"
+            case .done: progress.total == 0 ? "Exportación de Strava sin rutas" : "Historial de Strava importado"
+            }
+        }
+        return switch progress.phase {
         case .searching: "Buscando entrenos en \(progress.source.title)…"
         case .processing: "Sincronizando \(progress.source.title)"
         case .done:
@@ -433,9 +451,11 @@ private struct SyncStatusCard: View {
         case .done:
             if progress.total == 0 {
                 // Polar solo entrega lo subido a Flow después de conectar Sarrio
-                return progress.source == .polar
-                    ? "Nada nuevo. Polar solo envía lo subido a Flow tras conectar Sarrio"
-                    : "No hay entrenos nuevos con GPS"
+                switch progress.source {
+                case .polar: return "Nada nuevo. Polar solo envía lo subido a Flow tras conectar Sarrio"
+                case .stravaExport: return "El ZIP no trae actividades con GPS"
+                case .health: return "No hay entrenos nuevos con GPS"
+                }
             }
             return "\(progress.newActivities) actividades nuevas de \(progress.total) entrenos"
         }

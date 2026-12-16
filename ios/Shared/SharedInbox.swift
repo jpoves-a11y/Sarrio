@@ -1,9 +1,13 @@
 import Foundation
 
 /// Bandeja de archivos compartida entre la app y la Share Extension (contenedor del App Group).
-/// La extensión deja ahí los GPX/FIT/TCX y la app los procesa al abrirse.
+/// La extensión deja ahí los GPX/FIT/TCX (y el ZIP de la exportación de Strava) y la app los
+/// procesa al abrirse.
 enum SharedInbox {
-    static let supportedExtensions: Set<String> = ["gpx", "fit", "tcx"]
+    static let supportedExtensions: Set<String> = ["gpx", "fit", "tcx", "zip"]
+
+    /// El ZIP de una exportación de Strava (se importa entero, con su progreso).
+    static func isArchive(_ url: URL) -> Bool { url.pathExtension.lowercased() == "zip" }
 
     /// `group.<bundle id>`, definido en el Info.plist de ambos targets.
     static var appGroup: String? {

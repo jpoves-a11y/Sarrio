@@ -139,12 +139,14 @@ targets:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
           NSExtensionAttributes:
-            # Solo aparece con GPX, FIT o TCX (o XML/datos genéricos con esa extensión).
+            # Solo aparece con GPX, FIT o TCX (o XML/datos genéricos con esa extensión), o con un ZIP
+            # (la exportación de la cuenta de Strava).
             NSExtensionActivationRule: >-
               SUBQUERY(extensionItems, $item, SUBQUERY($item.attachments, $att,
               ANY $att.registeredTypeIdentifiers UTI-CONFORMS-TO "com.topografix.gpx"
               || ANY $att.registeredTypeIdentifiers UTI-CONFORMS-TO "com.garmin.fit"
               || ANY $att.registeredTypeIdentifiers UTI-CONFORMS-TO "com.garmin.tcx"
+              || ANY $att.registeredTypeIdentifiers UTI-CONFORMS-TO "public.zip-archive"
               ).@count > 0).@count > 0
     settings:
       base:

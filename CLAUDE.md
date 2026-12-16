@@ -4,7 +4,7 @@ App iOS nativa (SwiftUI) que funciona como biblioteca de las cumbres que ha subi
 El plan completo por fases está en el README.
 
 ## Decisiones tomadas
-- **Sin Strava.** Su API Agreement prohíbe mostrar los datos de un usuario a otros. Fuentes: Apple Health, importar GPX/FIT, Polar AccessLink, y Garmin/Suunto/COROS cuando aprueben el acceso.
+- **Sin Strava.** Su API Agreement prohíbe mostrar los datos de un usuario a otros. Fuentes: Apple Health, importar GPX/FIT, el ZIP de exportación de la cuenta de Strava (`SarrioKit.StravaExport`, sin API), Polar AccessLink, y Garmin/Suunto/COROS cuando aprueben el acceso.
 - **Todo en planes gratuitos:**
   - Turso (libSQL) como base de datos;
   - Cloudflare Workers (Hono + Drizzle) como API (raíz `backend`). Workers Builds no está desplegando: tras cambiar el backend, despliega con `npx wrangler deploy` y aplica las migraciones en Turso;

@@ -3,7 +3,8 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// «Compartir → Sarrio» desde Archivos, Mail, Garmin Connect, WhatsApp…
-/// Copia los GPX/FIT/TCX a la bandeja del App Group; la app los procesa al abrirse.
+/// Copia los GPX/FIT/TCX (o el ZIP de la exportación de Strava) a la bandeja del App Group; la app
+/// los procesa al abrirse.
 final class ShareViewController: UIViewController {
     private let model = ShareModel()
 
@@ -31,7 +32,7 @@ final class ShareModel {
     enum State { case working, done(Int), failed(String) }
     var state: State = .working
 
-    private static let types = ["com.topografix.gpx", "com.garmin.fit", "com.garmin.tcx", UTType.xml.identifier, UTType.data.identifier]
+    private static let types = ["com.topografix.gpx", "com.garmin.fit", "com.garmin.tcx", UTType.zip.identifier, UTType.xml.identifier, UTType.data.identifier]
 
     func receive(_ providers: [NSItemProvider]) async {
         var saved = 0
@@ -39,7 +40,7 @@ final class ShareModel {
             guard let type = Self.types.first(where: provider.hasItemConformingToTypeIdentifier) else { continue }
             if await copy(provider, type: type) { saved += 1 }
         }
-        state = saved > 0 ? .done(saved) : .failed("Sarrio solo puede importar archivos GPX, FIT y TCX.")
+        state = saved > 0 ? .done(saved) : .failed("Sarrio solo puede importar archivos GPX, FIT y TCX, o el ZIP de tu exportación de Strava.")
     }
 
     private func copy(_ provider: NSItemProvider, type: String) async -> Bool {

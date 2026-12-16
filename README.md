@@ -35,10 +35,11 @@ site/                      Web pública (soporte, privacidad, términos) → Git
 |---|---|
 | Apple Health (entrenos y rutas) | ✅ Histórico y entrenos nuevos en segundo plano |
 | Importar GPX, FIT y TCX | ✅ Botón +, «Abrir con» y Compartir → Sarrio |
+| Exportación de la cuenta de Strava (ZIP) | ✅ Botón + o Compartir → Sarrio; lee `activities.csv` y cada GPX/FIT/TCX (también `.gz`) |
 | Polar AccessLink | ✅ OAuth desde Ajustes o la biblioteca; entrenos con GPS de los últimos 30 días |
 | Garmin Connect, Suunto, COROS | Hay que solicitar acceso de partner ya, porque la aprobación tarda |
 
-Strava queda descartado: su API Agreement (noviembre de 2024) no permite mostrar los datos de un usuario a otros usuarios, y eso es incompatible con la parte social.
+Strava queda descartado: su API Agreement (noviembre de 2024) no permite mostrar los datos de un usuario a otros usuarios, y eso es incompatible con la parte social. Lo que sí se puede es importar la exportación que cada usuario descarga de su cuenta (`SarrioKit.StravaExport`): son sus propios datos, no pasan por la API y no les afecta ese acuerdo.
 
 ## Puesta en marcha (todo gratuito)
 
