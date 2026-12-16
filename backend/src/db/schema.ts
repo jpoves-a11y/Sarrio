@@ -203,7 +203,14 @@ export const plannedRoutes = sqliteTable(
     maxLon: real("max_lon"),
     /** JSON con los ids de los picos por los que pasa (comprobados contra la ruta). */
     peakIds: text("peak_ids").notNull().default("[]"),
+    /** `file` (un GPX importado) o `designed` (diseñada en Sarrio, editable). */
+    origin: text("origin", { enum: ["file", "designed"] }).notNull().default("file"),
+    /** Diseñadas: sus puntos de paso, para volver a editarlas (JSON). */
+    waypoints: text("waypoints"),
+    /** Diseñadas: estadísticas (terreno, dificultad, avisos…) en JSON, calculadas en la app. */
+    stats: text("stats"),
     createdAt: createdAt(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
   },
   (t) => [
     uniqueIndex("planned_routes_external_uq").on(t.userId, t.externalId),
