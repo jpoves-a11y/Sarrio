@@ -120,6 +120,8 @@ async function prepare(csrPath, outDir) {
   const liveId = await ensureBundleId(`${bundle}.live`, "Sarrio Live");
   for (const cap of ["HEALTHKIT", "SIGN_IN_WITH_APPLE", "PUSH_NOTIFICATIONS", "APP_GROUPS"]) await ensureCapability(appId, cap);
   await ensureCapability(shareId, "APP_GROUPS");
+  // Los widgets leen del App Group (el grupo se asocia al App ID .live en developer.apple.com)
+  await ensureCapability(liveId, "APP_GROUPS");
 
   await deleteCIProfiles();
   const appProfile = await createProfile(`${PROFILE_PREFIX} ${GITHUB_RUN_NUMBER} app`, appId, certId, path.join(outDir, "app.mobileprovision"));

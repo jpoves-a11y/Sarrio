@@ -104,6 +104,8 @@ final class LibraryStore {
             await refreshProviders()
             // Satélite y relieve de tus cumbres guardados en el iPhone (con wifi, una vez al día)
             MapPrefetcher.shared.prefetch(peaks: peakGroups.sorted { $0.lastAscent > $1.lastAscent }.map(\.peak))
+            // Los widgets: tu cima más alta y la favorita
+            WidgetPublisher.shared.update(library: self)
         } catch {
             if library == nil { errorMessage = error.localizedDescription }
         }

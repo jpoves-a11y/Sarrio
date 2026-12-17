@@ -70,7 +70,14 @@ final class AchievementsStore {
     }
 
     func loadBadges() async {
-        do { catalog = try await api.badges() } catch { if catalog == nil { errorMessage = error.localizedDescription } }
+        do {
+            let loaded = try await api.badges()
+            catalog = loaded
+            // La vitrina del widget
+            WidgetPublisher.shared.update(catalog: loaded)
+        } catch {
+            if catalog == nil { errorMessage = error.localizedDescription }
+        }
     }
 
     func loadChallenges() async {

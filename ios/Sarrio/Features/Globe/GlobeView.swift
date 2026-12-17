@@ -7,6 +7,7 @@ struct GlobeView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(\.peakPackStore) private var peakPackStore
     @Environment(PlannedRoutesStore.self) private var plannedRoutes
+    @Environment(DeepLinks.self) private var deepLinks
     @State private var selected: GlobeSelection?
     @State private var overviewToken = 0
     @State private var query = ""
@@ -94,7 +95,18 @@ struct GlobeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: $showsPeakFinder) { PeakFinderView() }
         .task { if library.library == nil { await library.load() } }
+        // Desde el widget del vuelo 3D: esa cima
+        .task(id: deepLinks.globePeakId) { showLinkedPeak() }
+        .onChange(of: library.peakGroups.count) { _, _ in showLinkedPeak() }
         .task(id: query) { await search() }
+    }
+
+    /// La cima que pidió el widget, en cuanto está en la biblioteca.
+    private func showLinkedPeak() {
+        guard let id = deepLinks.globePeakId, let group = library.peakGroups.first(where: { $0.id == id }) else { return }
+        deepLinks.globePeakId = nil
+        searchFocused = false
+        withAnimation(Theme.Motion.spring) { selected = GlobeSelection(peak: group.peak, group: group) }
     }
 
     // MARK: Buscador

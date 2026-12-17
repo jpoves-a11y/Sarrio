@@ -7,6 +7,8 @@ struct SarrioLiveBundle: WidgetBundle {
     var body: some Widget {
         VideoExportLiveActivity()
         RouteNavigationLiveActivity()
+        PeakFlightWidget()
+        BadgeShelfWidget()
     }
 }
 

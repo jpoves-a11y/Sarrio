@@ -190,6 +190,8 @@ final class DeepLinks {
     var tab: AppTab = .summits
     /// Abrir la pantalla de amigos (al tocar una solicitud).
     var showFriends = false
+    /// Una cima que enseñar en el Globo (el widget del vuelo 3D).
+    var globePeakId: Int64?
 }
 
 enum AppTab: Hashable { case summits, globe, friends, achievements, profile }

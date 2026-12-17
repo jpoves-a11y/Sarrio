@@ -166,6 +166,11 @@ targets:
     sources:
       - path: SarrioLive
       - path: Shared
+    # Los widgets leen del App Group lo que deja la app (vistas 3D, emblemas)
+    entitlements:
+      path: SarrioLive/SarrioLive.entitlements
+      properties:
+        com.apple.security.application-groups: [group.$(SARRIO_BUNDLE_ID)]
     info:
       path: SarrioLive/Info.plist
       properties:
@@ -173,6 +178,7 @@ targets:
         UIAppFonts: [Geist-Regular.ttf, Geist-Medium.ttf, Geist-SemiBold.ttf, Geist-Bold.ttf]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        SarrioAppGroup: group.$(SARRIO_BUNDLE_ID)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

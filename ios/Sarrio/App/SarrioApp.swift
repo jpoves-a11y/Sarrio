@@ -43,6 +43,16 @@ struct SarrioApp: App {
                         services.deepLinks.profile = ProfileLink(username: name)
                         return
                     }
+                    // sarrio://peak/<id> y sarrio://badges: los widgets
+                    if url.scheme == "sarrio", url.host() == "peak", let id = url.pathComponents.dropFirst().first.flatMap({ Int64($0) }) {
+                        services.deepLinks.tab = .globe
+                        services.deepLinks.globePeakId = id
+                        return
+                    }
+                    if url.scheme == "sarrio", url.host() == "badges" {
+                        services.deepLinks.tab = .achievements
+                        return
+                    }
                     // El resto de sarrio://… son vueltas de inicio de sesión (Polar), no archivos
                     guard url.scheme != "sarrio" else { return }
                     Task { await services.library.importFile(at: url) }
