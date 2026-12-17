@@ -40,15 +40,11 @@ struct SettingsView: View {
                 Button { addingRoutes = true } label: { Label("Añadir rutas", systemImage: "plus") }
             } header: {
                 Text("Fuentes de datos")
-            } footer: {
-                Text("Con Apple Health conectado, los entrenos nuevos con GPS se suben solos, también con la app cerrada. Toca + en Cumbres para ver todas las formas.")
             }
             Section {
                 PushTestRow()
             } header: {
                 Text("Notificaciones")
-            } footer: {
-                Text("Te avisamos cuando tus amigos hacen cima, te piden amistad o comentan tus salidas.")
             }
             Section("Apariencia") {
                 Picker(selection: $appearance) {

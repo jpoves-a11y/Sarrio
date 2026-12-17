@@ -64,8 +64,6 @@ struct MapSettingsView: View {
                 }
             } header: {
                 Text("Tipo de mapa")
-            } footer: {
-                Text("Se aplica al vuelo 3D, al vídeo y a los mapas de las cumbres.")
             }
 
             Section {
@@ -78,9 +76,9 @@ struct MapSettingsView: View {
                 }
                 .disabled(!look.allowsTrees)
             } footer: {
-                Text(look == .topo
-                     ? "El topográfico ya lleva sus curvas, senderos y nombres."
-                     : "Curvas de nivel finas, más marcadas cada 100 m y con su cota, y los senderos y pistas. Los árboles 3D son experimentales: Mapbox no los tiene en todas partes.")
+                if look != .topo {
+                    Text("Los árboles 3D no están en todas partes.")
+                }
             }
         }
         .navigationTitle("Ajustes del mapa")

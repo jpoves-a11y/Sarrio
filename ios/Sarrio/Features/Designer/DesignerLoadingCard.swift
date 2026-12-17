@@ -76,10 +76,8 @@ struct DesignerLoadingCard: View {
 
     private func detail(at now: Date) -> String? {
         switch loading {
-        case let .trails(.waiting(since)) where now.timeIntervalSince(since) >= 4:
-            "Sus servidores van con cola y tardan en empezar a mandar (suele ser menos de un minuto). Después quedan guardados en el iPhone."
         case let .trails(.retrying(_, attempt)):
-            "Se vuelve a probar solo (intento \(attempt)). Lo ya descargado no se pierde."
+            "Intento \(attempt)."
         default:
             nil
         }

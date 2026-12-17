@@ -43,14 +43,12 @@ struct RouteNavigationView: View {
                 showsSummary = true
             }
             Button("Seguir", role: .cancel) {}
-        } message: {
-            Text("Paramos el GPS y te enseñamos tu salida para guardarla.")
         }
         .alert("Batería baja", isPresented: $session.lowBatteryWarning) {
             Button("Modo ahorro") { session.setBatterySaver(true) }
             Button("Ahora no", role: .cancel) {}
         } message: {
-            Text("Te queda menos del 20 %. El modo ahorro apaga el mapa y deja que el iPhone bloquee la pantalla; el GPS y los avisos siguen.")
+            Text("Te queda menos del 20 % de batería.")
         }
         .sheet(isPresented: $showsSummary) {
             if let recording = session.recording {
@@ -334,7 +332,7 @@ struct RecordingSummaryView: View {
             _ = try await library.sync.saveRecorded(recording)
         } catch {
             errorMessage = error is URLError
-                ? "Sin conexión. La salida se queda en el iPhone: vuelve a guardarla cuando tengas cobertura (Sarrio te la ofrecerá al abrirla)."
+                ? "Sin conexión: la salida queda guardada en el iPhone."
                 : error.localizedDescription
             return
         }

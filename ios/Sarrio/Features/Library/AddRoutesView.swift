@@ -199,7 +199,7 @@ private struct DoneImportView: View {
     }
 
     private var healthRow: some View {
-        RouteSourceRow(icon: "heart", title: "Apple Health", detail: "Lo que grabes entra solo, también tu historial.") {
+        RouteSourceRow(icon: "heart", title: "Apple Health") {
             if store.healthConnected {
                 connectedButton("Sincronizar", busy: store.isSyncingHealth) {
                     close()
@@ -212,7 +212,7 @@ private struct DoneImportView: View {
     }
 
     private var polarRow: some View {
-        RouteSourceRow(icon: "dot.radiowaves.left.and.right", title: "Polar", detail: "Lo que sincronices con Flow, de los últimos 30 días.") {
+        RouteSourceRow(icon: "dot.radiowaves.left.and.right", title: "Polar", detail: "Últimos 30 días.") {
             if store.polarConnected {
                 connectedButton("Traer", busy: store.isSyncingPolar) {
                     close()
@@ -291,7 +291,7 @@ private struct Chevron: View {
 private struct RouteSourceRow<Trailing: View>: View {
     var icon: String
     var title: String
-    var detail: String
+    var detail: String? = nil
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
@@ -304,10 +304,12 @@ private struct RouteSourceRow<Trailing: View>: View {
                 Text(title)
                     .font(.sarrio(17, .semibold))
                     .foregroundStyle(Theme.Colors.textPrimary)
-                Text(detail)
-                    .font(.sarrio(14))
-                    .foregroundStyle(Theme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let detail {
+                    Text(detail)
+                        .font(.sarrio(14))
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: Theme.Spacing.s)
             trailing()

@@ -23,17 +23,11 @@ struct StravaExportGuideView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.l) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Trae tu historial de Strava")
-                    .font(.sarrio(24, .semibold))
-                    .foregroundStyle(Theme.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Buscamos las cumbres de todas tus salidas con GPS.")
-                    .font(.sarrio(15))
-                    .foregroundStyle(Theme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, Theme.Spacing.s)
+            Text("Trae tu historial de Strava")
+                .font(.sarrio(24, .semibold))
+                .foregroundStyle(Theme.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, Theme.Spacing.s)
 
             VStack(spacing: 0) {
                 SectionHeader(title: "Cómo conseguirlo")
@@ -58,7 +52,7 @@ struct StravaExportGuideView: View {
                 }
             }
 
-            Text("Sarrio no se conecta a tu cuenta de Strava: solo lee el archivo que tú le das. Si se corta, vuelve a importarlo; lo ya subido no se duplica.")
+            Text("Si se corta, vuelve a importarlo.")
                 .font(.sarrio(13))
                 .foregroundStyle(Theme.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -82,8 +82,6 @@ struct EditProfileView: View {
                         }
                     }
                 }
-            } footer: {
-                Text("Se verá en tu perfil junto a tu usuario.")
             }
 
             Section {
@@ -92,8 +90,6 @@ struct EditProfileView: View {
                         Label(v.title, systemImage: v.icon).tag(v)
                     }
                 }
-            } footer: {
-                Text("Se aplica a tus nuevas ascensiones. Puedes cambiarla en cada una.")
             }
 
             if let errorMessage {

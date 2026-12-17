@@ -948,20 +948,19 @@ private struct ReplayVideoProgressPanel: View {
     /// Lo que se puede hacer en cada fase: mientras se descarga, salir o bloquear; mientras se dibuja,
     /// minimizar y seguir en Sarrio (fuera de la app, se pausa: iOS no deja dibujar mapas en segundo plano).
     private var hint: String {
-        let after = live ? "Después se graba el vuelo en directo, con Sarrio abierto: lo que dura el vuelo, menos de un minuto." : "El vídeo se dibuja después, con Sarrio abierto."
         if progress.stage == .downloading {
             if #available(iOS 26.0, *) {
-                return "Descargando el mapa de la ruta. Puedes salir de Sarrio o bloquear el móvil: la descarga sigue y te avisamos cuando esté listo. \(after)"
+                return "Descargando el mapa. Puedes salir de Sarrio: te avisamos."
             }
-            return "Descargando el mapa de la ruta. Si sales de Sarrio sigue unos segundos y, si no le da tiempo, continúa al volver. \(after)"
+            return "Descargando el mapa de la ruta."
         }
         if live {
             if progress.stage == .ready {
-                return "iOS te pedirá permiso para grabar la pantalla: el vuelo se graba en directo mientras lo ves, en lo que dura (menos de un minuto). Toca la pantalla para pararlo."
+                return "Toca la pantalla para pararlo."
             }
-            return "Cargando el mapa de todo el vuelo para grabarlo sin esperas. Puedes minimizar esta pantalla (⌄) y seguir usando Sarrio: te avisamos para grabar."
+            return "Cargando el mapa del vuelo. Puedes minimizar (⌄) y seguir usando Sarrio."
         }
-        return "Puedes minimizar esta pantalla (⌄) y seguir usando Sarrio mientras se crea. Si sales de la app se pausa y sigue al volver: iOS no deja dibujar el mapa 3D en segundo plano."
+        return "Puedes minimizar (⌄) y seguir usando Sarrio. Si sales, se pausa."
     }
 }
 

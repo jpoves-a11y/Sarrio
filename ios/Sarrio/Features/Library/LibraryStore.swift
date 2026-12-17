@@ -223,7 +223,7 @@ final class LibraryStore {
             } catch {
                 self.clearProgress(of: .stravaExport)
                 self.errorMessage = error is URLError
-                    ? "Se ha cortado la conexión. Vuelve a importar el ZIP para seguir: lo que ya está subido no se duplica."
+                    ? "Se ha cortado la conexión. Vuelve a importar el ZIP para seguir."
                     : error.localizedDescription
             }
         }
@@ -316,7 +316,7 @@ final class LibraryStore {
             } catch {
                 self.clearProgress(of: .files)
                 self.errorMessage = error is URLError
-                    ? "Se ha cortado la conexión. Vuelve a importarlos: lo que ya está subido no se duplica."
+                    ? "Se ha cortado la conexión. Vuelve a importarlos."
                     : error.localizedDescription
             }
         }

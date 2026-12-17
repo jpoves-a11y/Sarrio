@@ -67,7 +67,7 @@ final class VideoExportCenter {
         }
         showWindow()
         guard RPScreenRecorder.shared().isAvailable else {
-            startFrames(job, notice: "La grabación de pantalla de iOS no está disponible ahora: el vídeo se crea fotograma a fotograma (tarda más).")
+            startFrames(job, notice: "El vídeo tardará algo más.")
             return
         }
         let recorder = ReplayLiveRecorder(job: job)
@@ -193,9 +193,8 @@ final class VideoExportCenter {
         }
         let fallback: String?
         switch failure {
-        case .declined: fallback = "Sin permiso para grabar la pantalla"
-        case .unavailable: fallback = "La grabación de pantalla de iOS no está disponible ahora"
-        case .noFrames: fallback = "La grabación de pantalla no ha llegado"
+        case .declined: fallback = "Sin permiso para grabar la pantalla: el vídeo tardará algo más."
+        case .unavailable, .noFrames: fallback = "El vídeo tardará algo más."
         case .interrupted, .stopped, .writer: fallback = nil
         }
         if let fallback {
@@ -203,14 +202,14 @@ final class VideoExportCenter {
             recorder.live.end(phase: nil)
             recorder.discard()
             self.recorder = nil
-            startFrames(job, notice: "\(fallback): el vídeo se crea fotograma a fotograma (tarda más).")
+            startFrames(job, notice: fallback)
             return
         }
         switch failure {
         case .stopped:
             interruption = "Has parado la grabación."
         case .interrupted:
-            interruption = "La grabación se ha cortado: al salir de Sarrio o con una llamada, iOS deja de dibujar el mapa."
+            interruption = "La grabación se ha cortado."
         default:
             recorder.live.end(phase: .failed)
             recorder.discard()
@@ -591,7 +590,7 @@ enum VideoNotices {
     /// El mapa se ha descargado con la app fuera: el vídeo se dibuja al volver.
     static func mapReady(title: String) {
         post(id: "sarrio-video-map", title: "El mapa de tu vídeo está listo",
-             body: "Vuelve a Sarrio para terminar el vídeo de \(title): se crea con la app abierta.")
+             body: "Vuelve a Sarrio para terminar el vídeo de \(title).")
     }
 
     static func videoReady(title: String) {

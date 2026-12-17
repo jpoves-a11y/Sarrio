@@ -24,7 +24,7 @@ struct AppGuidesView: View {
             "En Safari, entra en connect.garmin.com y abre la actividad.",
             "Toca ⚙︎ › Exportar a GPX (o Exportar original, el FIT).",
             "En Descargas, compártelo con Sarrio.",
-        ], note: "Desde la app del iPhone no siempre se puede exportar; la web sí deja."),
+        ], note: nil),
         Guide(app: "Suunto", steps: [
             "Abre la actividad y toca ⋮.",
             "Exportar FIT o Exportar GPX, y elige Sarrio.",
@@ -46,7 +46,7 @@ struct AppGuidesView: View {
         Guide(app: "Polar Flow", steps: [
             "En flow.polar.com, abre la sesión.",
             "Exportar › GPX o TCX, y compártelo con Sarrio.",
-        ], note: "Lo de los últimos 30 días llega solo si conectas Polar."),
+        ], note: nil),
     ]
 
     var body: some View {
@@ -57,7 +57,7 @@ struct AppGuidesView: View {
                         .font(.sarrio(24, .semibold))
                         .foregroundStyle(Theme.Colors.textPrimary)
                     if only == nil {
-                        Text("Abre la salida en tu app, toca Compartir o Exportar y elige Sarrio. Te preguntaremos si la has hecho o la quieres hacer. Si Sarrio no aparece, guárdala en Archivos y elígela desde «Elegir archivos».")
+                        Text("Abre la salida en tu app, toca Compartir o Exportar y elige Sarrio. Si no aparece, guárdala en Archivos y elígela desde «Elegir archivos».")
                             .font(.sarrio(15))
                             .foregroundStyle(Theme.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -91,9 +91,6 @@ struct AppGuidesView: View {
                         GuideRow(guide: guide, open: isSingle).staggeredAppear(index + 1)
                     }
                 }
-                Text("Los menús de cada app pueden cambiar con sus versiones.")
-                    .font(.sarrio(13))
-                    .foregroundStyle(Theme.Colors.textSecondary)
             }
             .padding(Theme.Spacing.m)
         }

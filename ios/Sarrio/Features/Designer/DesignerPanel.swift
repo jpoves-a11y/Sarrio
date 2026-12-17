@@ -33,7 +33,7 @@ struct DesignerPanel: View {
                         Label("Empezar de nuevo", systemImage: "trash").font(.sarrio(15, .medium))
                     }
                     .frame(maxWidth: .infinity)
-                    Text("Trazada con los senderos de OpenStreetMap y el relieve de AWS. Revísala antes de ir: puede haber caminos cerrados, perdidos o mal dibujados.")
+                    Text("Senderos © OpenStreetMap. Revísala antes de ir.")
                         .font(.sarrio(12))
                         .foregroundStyle(Theme.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -126,7 +126,7 @@ struct DesignerPanel: View {
     }
 
     private var guidance: String {
-        if model.isLoading { return "Cargando los senderos de la zona: arriba ves cómo va." }
+        if model.isLoading { return "Cargando los senderos…" }
         if case let .failed(message) = model.status { return message }
         if model.design.waypoints.isEmpty { return "Toca el mapa donde sales o la bandera de una cima." }
         if !model.hasStart { return "¿Desde dónde sales? Toca el mapa o elige una salida." }
@@ -337,11 +337,6 @@ struct DesignerPanel: View {
                 }
                 .padding(.vertical, 6)
             }
-            Text("Arrastra los puntos en el mapa para cambiar la ruta. Tocar la ruta añade un punto en medio.")
-                .font(.sarrio(12))
-                .foregroundStyle(Theme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, Theme.Spacing.xs)
         }
     }
 

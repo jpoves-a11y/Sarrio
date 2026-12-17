@@ -129,7 +129,7 @@ struct MountainActivitiesView: View {
                     EmptyStateView(
                         icon: "figure.hiking",
                         title: "Sin actividades de montaña",
-                        message: "Las salidas de senderismo y trail de Apple Watch, Polar o tus archivos aparecerán aquí, con o sin cimas."
+                        message: "Aún no hay salidas."
                     )
                 }
 

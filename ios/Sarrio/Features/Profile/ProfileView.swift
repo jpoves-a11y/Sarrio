@@ -130,7 +130,7 @@ struct ProfileView: View {
                 Card(elevation: .low) {
                     HStack(spacing: Theme.Spacing.m) {
                         SportBadge(sport: .hiking, size: 40)
-                        Text("Tus salidas de senderismo y trail de Apple Watch, Polar o tus archivos aparecerán aquí, con o sin cimas.")
+                        Text("Aún no hay salidas.")
                             .font(.sarrio(14))
                             .foregroundStyle(Theme.Colors.textSecondary)
                     }
@@ -166,7 +166,7 @@ struct ProfileView: View {
                             .font(.system(size: 22, weight: .light))
                             .foregroundStyle(Theme.Colors.accent)
                             .frame(width: 40)
-                        Text("Diseña rutas por senderos, con su terreno, desnivel y desde dónde salir, y guárdalas con nombre. Solo tú las ves.")
+                        Text("Aún no tienes rutas.")
                             .font(.sarrio(14))
                             .foregroundStyle(Theme.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)

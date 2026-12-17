@@ -8,7 +8,7 @@ struct NotificationsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if social.notifications.isEmpty {
-                    EmptyStateView(icon: "bell", title: "Sin avisos", message: "Aquí verás las solicitudes de amistad, los me gusta y los comentarios.")
+                    EmptyStateView(icon: "bell", title: "Sin avisos", message: "Aún no tienes notificaciones.")
                         .padding(.top, Theme.Spacing.l)
                 }
                 ForEach(social.notifications) { n in row(n) }

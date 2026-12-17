@@ -136,36 +136,20 @@ struct ImportIntentSheet: View {
             .padding(.top, Theme.Spacing.l)
 
             VStack(spacing: Theme.Spacing.s) {
-                option(
-                    planned: false,
-                    icon: "checkmark.seal",
-                    title: "La he hecho",
-                    detail: "Buscamos sus cumbres y la guardamos en tu biblioteca."
-                )
-                option(
-                    planned: true,
-                    icon: "map",
-                    title: "La quiero hacer",
-                    detail: "La guardamos en Por hacer, con sus cimas y el tiempo estimado."
-                )
+                option(planned: false, icon: "checkmark.seal", title: "La he hecho")
+                option(planned: true, icon: "map", title: "La quiero hacer")
             }
         }
     }
 
-    private func option(planned: Bool, icon: String, title: String, detail: String) -> some View {
+    private func option(planned: Bool, icon: String, title: String) -> some View {
         let suggested = planned == pending.suggestsPlanned
         return Button { choose(planned) } label: {
             HStack(spacing: Theme.Spacing.m) {
                 Image(systemName: icon)
                     .font(.system(size: 22, weight: .light))
                     .frame(width: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.sarrio(17, .bold))
-                    Text(detail)
-                        .font(.sarrio(14))
-                        .opacity(0.8)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(title).font(.sarrio(17, .bold))
                 Spacer(minLength: 0)
             }
             .multilineTextAlignment(.leading)
@@ -202,7 +186,7 @@ struct PlannedRoutesSection: View {
                     EmptyStateView(
                         icon: "map",
                         title: "Rutas por hacer",
-                        message: "Elige una cima y desde dónde sales, y te trazamos la ruta por senderos. También puedes traer un GPX.",
+                        message: "Diseña una ruta o trae un GPX.",
                         actionTitle: "Diseñar una ruta",
                         action: { routes.plannerRequest = .init() }
                     )
@@ -368,10 +352,6 @@ struct PlannedRouteDetailView: View {
                     }
                     if !current.peaks.isEmpty { peaksCard.staggeredAppear(2) }
                     if let stats = current.stats { RouteStatsSection(stats: stats).staggeredAppear(3) }
-                    Text("Tiempo estimado con el método MIDE (4 km/h en llano, 400 m/h subiendo y 600 m/h bajando), sin paradas. Tu ritmo puede ser otro.")
-                        .font(.sarrio(12))
-                        .foregroundStyle(Theme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, Theme.Spacing.m)
             }
@@ -566,7 +546,7 @@ struct PlannedRouteDetailView: View {
                 }
                 .buttonStyle(.secondary)
                 .disabled(points.count < 2)
-                Text("Guarda en el iPhone el mapa de satélite y el de senderos, con el relieve, a lo largo de la ruta. Mejor con wifi: pueden ser más de 100 MB.")
+                Text("Mejor con wifi: más de 100 MB.")
                     .font(.sarrio(13))
                     .foregroundStyle(Theme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

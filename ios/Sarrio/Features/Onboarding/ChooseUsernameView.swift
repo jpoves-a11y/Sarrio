@@ -26,7 +26,7 @@ struct ChooseUsernameView: View {
                     .font(.screenTitle)
                     .foregroundStyle(Theme.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Así te encontrarán tus amigos. Piénsalo bien: no podrás cambiarlo después.")
+                Text("No podrás cambiarlo después.")
                     .font(.sarrio(16))
                     .foregroundStyle(Theme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

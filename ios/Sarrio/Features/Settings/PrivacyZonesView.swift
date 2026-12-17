@@ -17,7 +17,7 @@ struct PrivacyZonesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.l) {
-                Text("Quien vea tus salidas no verá el tramo de la ruta dentro de estas zonas. Tú siempre la ves entera.")
+                Text("Nadie más ve tu ruta dentro de estas zonas.")
                     .font(.sarrio(15))
                     .foregroundStyle(Theme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -194,7 +194,7 @@ struct LibraryView: View {
             EmptyStateView(
                 icon: "mountain.2",
                 title: "Tu biblioteca de cumbres",
-                message: "Trae tus salidas y detectaremos las cimas que has pisado."
+                message: "Trae tus salidas."
             )
             .padding(.top, Theme.Spacing.l)
             }
@@ -430,14 +430,10 @@ private struct HealthConnectCard: View {
                     .font(.system(size: 22, weight: .light))
                     .foregroundStyle(Theme.Colors.accent)
                     .frame(width: 32, height: 44)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Conecta Apple Health")
-                        .font(.sarrio(17, .bold))
-                        .foregroundStyle(Theme.Colors.textPrimary)
-                    Text("Leemos tus entrenos con GPS, también los de tu Apple Watch, y añadimos solas las cumbres nuevas.")
-                        .font(.sarrio(14))
-                        .foregroundStyle(Theme.Colors.textSecondary)
-                }
+                Text("Conecta Apple Health")
+                    .font(.sarrio(17, .bold))
+                    .foregroundStyle(Theme.Colors.textPrimary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
             Button("Conectar", action: action).buttonStyle(.primary).padding(.top, Theme.Spacing.xs)
         }
@@ -458,7 +454,7 @@ private struct PolarConnectCard: View {
                     Text("Conecta Polar")
                         .font(.sarrio(17, .bold))
                         .foregroundStyle(Theme.Colors.textPrimary)
-                    Text("Traemos los entrenos con GPS que subas a Polar Flow a partir de ahora y buscamos sus cumbres. Los anteriores, expórtalos desde Flow e impórtalos con +.")
+                    Text("Los entrenos anteriores, expórtalos desde Flow e impórtalos con +.")
                         .font(.sarrio(14))
                         .foregroundStyle(Theme.Colors.textSecondary)
                 }
@@ -554,7 +550,7 @@ private struct SyncStatusCard: View {
             if progress.total == 0 {
                 // Polar solo entrega lo subido a Flow después de conectar Sarrio
                 switch progress.source {
-                case .polar: return "Nada nuevo. Polar solo envía lo subido a Flow tras conectar Sarrio"
+                case .polar: return "Nada nuevo"
                 case .stravaExport: return "El ZIP no trae actividades con GPS"
                 case .files: return "No había archivos"
                 case .health: return "No hay entrenos nuevos con GPS"

@@ -80,7 +80,7 @@ struct GlobeView: View {
                         Text("Aún no hay cumbres en tu globo")
                             .font(.sarrio(17, .bold))
                             .foregroundStyle(Theme.Colors.textPrimary)
-                        Text("Conecta Apple Health o Polar, o importa un GPX, y tus cimas aparecerán aquí. Mientras, busca cualquier pico arriba.")
+                        Text("Importa tus salidas y aquí aparecerán tus cimas.")
                             .font(.sarrio(14))
                             .foregroundStyle(Theme.Colors.textSecondary)
                     }

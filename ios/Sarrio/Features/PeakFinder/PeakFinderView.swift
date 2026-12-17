@@ -233,10 +233,9 @@ struct PeakFinderView: View {
         case .ready:
             EmptyView()
         case .starting, .locating:
-            message(title: "Buscando dónde estás", text: "Con el cielo despejado el GPS tarda unos segundos.", progress: nil)
+            message(title: "Buscando dónde estás", progress: nil)
         case .loading(let fraction):
-            message(title: "Preparando las montañas de alrededor",
-                    text: "Se guardan en el iPhone: la próxima vez, aquí, sin conexión.", progress: fraction)
+            message(title: "Preparando las montañas de alrededor", progress: fraction)
         case .denied(let text):
             message(title: "Falta un permiso", text: text, progress: nil, settings: true)
         case .unsupported:
@@ -244,7 +243,7 @@ struct PeakFinderView: View {
         }
     }
 
-    private func message(title: String, text: String, progress: Double?, settings: Bool = false) -> some View {
+    private func message(title: String, text: String? = nil, progress: Double?, settings: Bool = false) -> some View {
         VStack(spacing: Theme.Spacing.m) {
             if let progress {
                 ProgressRing(fraction: progress).frame(width: 46, height: 46)
@@ -254,8 +253,10 @@ struct PeakFinderView: View {
                     .foregroundStyle(Theme.Colors.accent)
             }
             Text(title).font(.sarrio(18, .semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
-            Text(text).font(.sarrio(14)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            if let text {
+                Text(text).font(.sarrio(14)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if settings, let url = URL(string: UIApplication.openSettingsURLString) {
                 Link("Abrir Ajustes", destination: url)
                     .font(.sarrio(15, .semibold))

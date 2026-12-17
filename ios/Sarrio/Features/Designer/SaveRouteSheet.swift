@@ -39,10 +39,6 @@ struct SaveRouteSheet: View {
                     .font(.sarrio(14))
                     .foregroundStyle(Theme.Colors.textSecondary)
             }
-            Text("Solo tú la ves. La tendrás en Perfil › Mis rutas y en Cumbres › Por hacer.")
-                .font(.sarrio(13))
-                .foregroundStyle(Theme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button {
                 Task { await save() }
