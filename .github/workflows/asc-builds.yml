@@ -1,0 +1,52 @@
+name: Estado de las builds en App Store Connect
+
+# Diagnóstico: las últimas builds subidas con su estado de procesado (PROCESSING, VALID, INVALID,
+# FAILED), si falta el cumplimiento de exportación y su estado en TestFlight. Nunca imprime secretos.
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/asc-builds.yml"]
+
+jobs:
+  builds:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      BUNDLE_ID: ${{ secrets.BUNDLE_ID }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Últimas builds
+        run: |
+          node --input-type=module <<'EOF'
+          import crypto from "node:crypto";
+          const { ASC_KEY_ID: kid, ASC_ISSUER_ID: iss, ASC_KEY_P8: p8, BUNDLE_ID: bundle } = process.env;
+          const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+          const now = Math.floor(Date.now() / 1000);
+          const unsigned = `${b64({ alg: "ES256", kid: kid.trim(), typ: "JWT" })}.${b64({ iss: iss.trim(), iat: now, exp: now + 600, aud: "appstoreconnect-v1" })}`;
+          const sig = crypto.sign("sha256", Buffer.from(unsigned), { key: crypto.createPrivateKey(p8.trim()), dsaEncoding: "ieee-p1363" }).toString("base64url");
+          const token = `${unsigned}.${sig}`;
+          const get = async (path) => {
+            const res = await fetch(`https://api.appstoreconnect.apple.com${path}`, { headers: { Authorization: `Bearer ${token}` } });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(`${path} → HTTP ${res.status} ${body.errors?.[0]?.detail ?? ""}`);
+            return body;
+          };
+          const out = [];
+          const apps = await get(`/v1/apps?filter[bundleId]=${encodeURIComponent(bundle.trim())}`);
+          const app = apps.data[0];
+          if (!app) throw new Error("No hay app con ese bundle id");
+          const builds = await get(`/v1/builds?filter[app]=${app.id}&sort=-uploadedDate&limit=6&include=buildBetaDetail`);
+          const details = Object.fromEntries((builds.included ?? []).filter((x) => x.type === "buildBetaDetails").map((x) => [x.id, x.attributes]));
+          for (const b of builds.data) {
+            const a = b.attributes;
+            const beta = details[b.relationships?.buildBetaDetail?.data?.id] ?? {};
+            out.push(`build ${a.version} · subida ${a.uploadedDate} · procesado ${a.processingState} · cifrado ${a.usesNonExemptEncryption ?? "SIN RESPONDER"} · caduca ${a.expired ? "sí" : "no"} · TestFlight interno ${beta.internalBuildState ?? "?"} · externo ${beta.externalBuildState ?? "?"}`);
+          }
+          const text = out.join("\n");
+          console.log(text);
+          await import("node:fs").then((fs) => fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, "```\n" + text + "\n```\n"));
+          EOF
