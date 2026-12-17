@@ -357,35 +357,44 @@ struct DesignerPanel: View {
     // MARK: Opciones
 
     private var options: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.m) {
             SectionHeader(title: "Opciones")
             Picker("Vuelta", selection: Binding(get: { model.design.ending }, set: { model.setEnding($0) })) {
                 ForEach(RouteDesign.Ending.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
-            HStack {
+            // En su propia fila: el menú con el nombre largo se montaba sobre los interruptores
+            VStack(alignment: .leading, spacing: Theme.Spacing.s) {
                 Text("Dificultad máxima").font(.sarrio(15)).foregroundStyle(Theme.Colors.textPrimary)
-                Spacer()
                 Picker("Dificultad máxima", selection: Binding(
                     get: { model.design.profile.maxDifficulty },
                     set: { value in model.setProfile { $0.maxDifficulty = value } }
                 )) {
-                    ForEach(TrailDifficulty.allCases, id: \.self) { d in Text("\(d.code) · \(d.title)").tag(d) }
+                    ForEach(TrailDifficulty.allCases, id: \.self) { d in Text(d.code).tag(d) }
                 }
-                .pickerStyle(.menu)
-                .tint(Theme.Colors.accent)
+                .pickerStyle(.segmented)
+                Text(model.design.profile.maxDifficulty.title)
+                    .font(.sarrio(13))
+                    .foregroundStyle(Theme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            toggle("Evitar carreteras", \.avoidRoads)
-            toggle("Preferir rutas señalizadas (GR, PR, SL)", \.preferMarked)
-            toggle("Evitar caminos privados", \.avoidPrivate)
+            VStack(spacing: 0) {
+                toggle("Evitar carreteras", \.avoidRoads)
+                toggle("Preferir rutas señalizadas (GR, PR, SL)", \.preferMarked)
+                toggle("Evitar caminos privados", \.avoidPrivate)
+            }
         }
     }
 
     private func toggle(_ title: String, _ key: WritableKeyPath<RouteProfile, Bool>) -> some View {
         Toggle(isOn: Binding(get: { model.design.profile[keyPath: key] }, set: { value in model.setProfile { $0[keyPath: key] = value } })) {
-            Text(title).font(.sarrio(15)).foregroundStyle(Theme.Colors.textPrimary)
+            Text(title)
+                .font(.sarrio(15))
+                .foregroundStyle(Theme.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .tint(Theme.Colors.accent)
+        .frame(minHeight: 48)
     }
 
     // MARK: Perfil de elevación
