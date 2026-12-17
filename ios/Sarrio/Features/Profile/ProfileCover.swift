@@ -18,11 +18,11 @@ enum ProfileCoverStore {
     }
 
     static func image(for userId: String?) -> UIImage? {
-        url(for: userId).flatMap { UIImage(contentsOfFile: $0.path()) }
+        url(for: userId).flatMap { UIImage(contentsOfFile: $0.path(percentEncoded: false)) }
     }
 
     static func hasCustom(_ userId: String?) -> Bool {
-        url(for: userId).map { FileManager.default.fileExists(atPath: $0.path()) } ?? false
+        url(for: userId).map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) } ?? false
     }
 
     static func save(_ jpeg: Data, for userId: String?) {
@@ -99,7 +99,7 @@ struct ProfileCover: View {
             ZStack(alignment: .bottomTrailing) {
                 backdrop(width: geo.size.width, height: geo.size.height + pull)
                 // Para leer la hora y el engranaje arriba, y el nombre abajo
-                LinearGradient(colors: [.black.opacity(0.34), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45))
+                LinearGradient(colors: [.black.opacity(0.22), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.35))
                 LinearGradient(colors: [.clear, .black.opacity(0.42)], startPoint: UnitPoint(x: 0.5, y: 0.55), endPoint: .bottom)
                 if custom == nil, let peak { label(peak) }
             }

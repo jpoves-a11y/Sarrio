@@ -393,10 +393,17 @@ final class RouteDesignerModel {
         approaches = []
         approachLabels = []
         approachVersion += 1
-        await ensureArea(for: [target.point])
-        guard destination == target else { return }
-        let found = await engine.approaches(to: target, profile: design.profile)
-        guard destination == target else { return }
+        // Las salidas pueden estar lejos (Ordesa queda a 9 km del Monte Perdido): toda la zona
+        // alrededor del destino y, si no sale ninguna, más grande
+        var found: [ApproachOption] = []
+        for reach in [6_000.0, 11_000.0] {
+            await ensureArea(for: [target.point], margin: reach)
+            guard destination == target else { return }
+            if case .failed = status { break }
+            found = await engine.approaches(to: target, profile: design.profile)
+            guard destination == target else { return }
+            if !found.isEmpty { break }
+        }
         approaches = found
         approachLabels = RouteSuggestions.labelPoints(for: found.map(\.approach.outbound), avoid: [target.point])
         selectedApproach = 0
@@ -589,20 +596,20 @@ final class RouteDesignerModel {
 
     /// Descarga la zona si los puntos se salen de la que hay (hasta unos 38 km de lado). Una carga a la
     /// vez: si hay otra en marcha, se espera y después se mira si aún falta algo.
-    private func ensureArea(for points: [GeoPoint]) async {
+    private func ensureArea(for points: [GeoPoint], margin: Double = 400) async {
         while let running = areaTask { await running.value }
-        if await engine.covers(points, margin: 400) { return }
-        if areaTask != nil { return await ensureArea(for: points) }
+        if await engine.covers(points, margin: margin) { return }
+        if areaTask != nil { return await ensureArea(for: points, margin: margin) }
         let task = Task { @MainActor in
-            await self.loadArea(for: points)
+            await self.loadArea(for: points, margin: margin > 400 ? margin : nil)
             self.areaTask = nil
         }
         areaTask = task
         await task.value
     }
 
-    private func loadArea(for points: [GeoPoint]) async {
-        guard let needed = DesignerEngine.Bounds.around(points, margin: points.count == 1 ? 5_000 : 3_000) else { return }
+    private func loadArea(for points: [GeoPoint], margin: Double? = nil) async {
+        guard let needed = DesignerEngine.Bounds.around(points, margin: margin ?? (points.count == 1 ? 5_000 : 3_000)) else { return }
         var area = needed
         if let current = await engine.bounds, current.union(needed).span <= 0.34 { area = current.union(needed) }
         guard area.span <= 0.36 else {

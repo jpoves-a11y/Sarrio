@@ -67,7 +67,7 @@ final class WidgetPublisher {
                 guard !images.isEmpty else { continue }
                 var names: [String] = []
                 for (index, image) in images.enumerated() {
-                    let name = "peak-\(entry.id)-\(index).jpg"
+                    let name = "\(Self.viewPrefix)\(entry.id)-\(index).jpg"
                     guard let url = WidgetShared.file(name), let data = image.jpegData(compressionQuality: 0.92) else { continue }
                     try? data.write(to: url, options: .atomic)
                     names.append(name)
@@ -96,20 +96,23 @@ final class WidgetPublisher {
         let names = entry.images
         for k in 0 ..< names.count {
             let name = names[(hour + k) % names.count]
-            if let url = WidgetShared.file(name), let image = UIImage(contentsOfFile: url.path()) { return image }
+            if let url = WidgetShared.file(name), let image = UIImage(contentsOfFile: url.path(percentEncoded: false)) { return image }
         }
         return nil
     }
 
+    /// Cambia cuando cambia cómo se pintan las vistas (v2: sin rótulos del mapa), para repintarlas.
+    private static let viewPrefix = "peak-v2-"
+
     private static func isFresh(_ entry: WidgetSnapshot.PeakEntry) -> Bool {
-        guard !entry.images.isEmpty, let rendered = entry.renderedAt, Date().timeIntervalSince(rendered) < renderLifetime else { return false }
-        return entry.images.allSatisfy { name in WidgetShared.file(name).map { FileManager.default.fileExists(atPath: $0.path()) } ?? false }
+        guard !entry.images.isEmpty, entry.images.allSatisfy({ $0.hasPrefix(viewPrefix) }), let rendered = entry.renderedAt, Date().timeIntervalSince(rendered) < renderLifetime else { return false }
+        return entry.images.allSatisfy { name in WidgetShared.file(name).map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) } ?? false }
     }
 
     /// Borra las vistas de cimas que ya no salen en ningún widget.
     private static func removeUnused(_ snapshot: WidgetSnapshot) {
         guard let directory = WidgetShared.directory,
-              let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path()) else { return }
+              let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)) else { return }
         let used = Set((snapshot.highest?.images ?? []) + (snapshot.favorite?.images ?? []))
         for file in files where file.hasPrefix("peak-") && !used.contains(file) {
             try? FileManager.default.removeItem(at: directory.appending(path: file))
@@ -130,7 +133,7 @@ final class WidgetPublisher {
         snapshot.badges = best.compactMap { badge in
             let name = "\(badge.icon).png"
             guard let url = WidgetShared.file(name) else { return nil }
-            if !FileManager.default.fileExists(atPath: url.path()) {
+            if !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 guard let image = UIImage(named: badge.icon) else { return nil }
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 1

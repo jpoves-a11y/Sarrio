@@ -67,7 +67,8 @@ public enum RouteSuggestions {
                                   profile: RouteProfile, limit: Int = 3, spacing: Double = 1_000, maxShared: Double = 0.5,
                                   attempts: Int = 10) -> [Approach] {
         let router = designer.router
-        let times = router.timesToward(destination.point, profile: profile)
+        // Las cimas grandes piden jornadas largas: salidas hasta a 10 h andando
+        let times = router.timesToward(destination.point, profile: profile, limit: 10 * 3_600)
         guard !times.isEmpty else { return [] }
         var ranked: [(place: TrailPlace, time: Double)] = []
         for place in places where place.kind.isStart {

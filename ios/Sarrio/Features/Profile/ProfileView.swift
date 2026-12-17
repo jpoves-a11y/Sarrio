@@ -69,6 +69,8 @@ struct ProfileView: View {
         }
         .coordinateSpace(name: ProfileCover.space)
         .ignoresSafeArea(.container, edges: .top)
+        // Sin el difuminado de iOS 26 bajo la barra: cortaba la portada por arriba
+        .modifier(NoTopScrollEdgeEffect())
         .background(Theme.Colors.page)
         .navigationTitle("Perfil")
         .navigationBarTitleDisplayMode(.inline)
@@ -115,6 +117,7 @@ struct ProfileView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .bottom) {
                 AvatarView(name: me.displayName, userId: me.id, avatarKey: me.avatarKey, size: 88)
+                    .background(Circle().fill(Theme.Colors.page))
                     .overlay(Circle().stroke(Theme.Colors.page, lineWidth: 3))
                     .elevation(.medium)
                 Spacer(minLength: Theme.Spacing.s)
@@ -343,6 +346,17 @@ struct ProfileView: View {
                 .buttonStyle(.plain)
             }
             .padding(.top, 6)
+        }
+    }
+}
+
+/// Quita el difuminado que iOS 26 pone arriba al desplazar (la portada va a sangre).
+private struct NoTopScrollEdgeEffect: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            content
         }
     }
 }

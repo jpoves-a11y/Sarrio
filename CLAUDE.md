@@ -19,7 +19,7 @@ El plan completo por fases está en el README.
   - Se abre desde «Añadir rutas», Cumbres › Por hacer, la ficha de un pico, Perfil › Mis rutas y el Globo (a la izquierda de la lupa; con una cima elegida, empieza en ella).
   - Empieza por el destino (`RouteDesignerModel.Stage`: destino → rutas sugeridas → salida a mano → editor; los paneles en `DesignerStages.swift`):
     - eliges adónde: el buscador, las cimas de la zona o cualquier punto del mapa;
-    - `SarrioKit.RouteSuggestions.approaches` propone hasta 3 rutas de ida y vuelta desde aparcamientos e inicios de sendero distintos (a más de 1 km entre sí y compartiendo como mucho la mitad de la ida). El mapa pinta la elegida opaca y las demás transparentes, cada una con su tiempo (`labelPoints`), y se eligen tocando la línea o la tarjeta;
+    - se descarga la zona a 6 km alrededor del destino (11 km si no sale ninguna) y `SarrioKit.RouteSuggestions.approaches` propone hasta 3 rutas de ida y vuelta desde aparcamientos e inicios de sendero distintos (a más de 1 km entre sí y compartiendo como mucho la mitad de la ida). El mapa pinta la elegida opaca y las demás transparentes, cada una con su tiempo (`labelPoints`), y se eligen tocando la línea o la tarjeta;
     - o eliges tú la salida (un «P» o el mapa), ida y vuelta, circular o solo ida y, si es solo ida, dónde acabas;
     - «Usar esta ruta» lleva al editor de siempre. Su icono (`RouteDesignIcon`) es una ruta a puntos en S de la salida a una X, con un lápiz algo inclinado encima y un hueco en los puntos a su alrededor.
   - El motor es lógica pura en `SarrioKit/Trails`:
@@ -48,6 +48,7 @@ El plan completo por fases está en el README.
   - las cifras «Siempre · año», con barras por año o por mes (`ProfileFigures`, `/v1/me/stats`);
   - las secciones van en bloques (`Block`, en `Core/Design/Shelf.swift`): Emblemas en vitrina, y Salidas y Mis rutas en filas de una línea;
   - los ajustes, en el engranaje.
+- **Solo montaña:** de Apple Health, Polar y la exportación de Strava solo se suben salidas de montaña (`SportType.uploadable`: senderismo, trail, alpinismo, raquetas, esquí de montaña, escalada). Una carrera con más de 25 m de subida por km cuenta como trail; las demás carreras, caminatas y bicis no se suben.
 - **Polar al momento:** el webhook de Polar (`POST /v1/providers/polar/webhook`, evento EXERCISE) apunta el entreno en `polar_pending` y despierta la app con una push silenciosa; la app lo sube (cumbres detectadas en el iPhone) y avisa con una notificación local (`OutingNotifier`, texto en `SarrioKit.OutingNotice`). El cron del Worker (`wrangler.toml`, cada 2 min) crea y reactiva el webhook solo (`services/polarWebhook.ts`, clave cifrada en `app_settings`) y, si la app no lo ha subido en 5 min (cerrada del todo), manda una push normal.
 - **Mapas 3D de montaña** (vuelo, vídeo y mapas de cumbre):
   - el mapa base sale de `MapLook` (Ajustes del mapa: Satélite por defecto, Topográfico o Relieve; curvas de nivel y senderos, apagadas por defecto) y se decora con `MapDecor` (`Core/Map/MapLook.swift`);

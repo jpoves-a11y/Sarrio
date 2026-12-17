@@ -53,6 +53,10 @@ private final class PeakShooter {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     MapDecor.prepare(self.snapshotter, look: look, detail: true)
+                    // Limpia: sin nombres ni iconos del mapa (la portada y el widget ponen los suyos)
+                    for layer in self.snapshotter.allLayerIdentifiers where layer.type == .symbol {
+                        try? self.snapshotter.setLayerProperty(for: layer.id, property: "visibility", value: "none")
+                    }
                     self.finishStyle(true)
                 }
             }

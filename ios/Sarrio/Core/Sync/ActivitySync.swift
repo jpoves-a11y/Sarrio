@@ -153,8 +153,9 @@ actor ActivitySync {
             // Un archivo dañado, sin GPS o que el servidor rechaza se salta; sin conexión se para
             // (y se puede reanudar importando el ZIP otra vez)
             if case let (data, format)? = try? export.track(for: activity),
-               var parsed = try? TrackFile.parse(data: data, format: format), parsed.points.count >= 2 {
-                if let csvSport = activity.sport, csvSport != .other { parsed.sport = csvSport }
+               var parsed = try? TrackFile.parse(data: data, format: format), parsed.points.count >= 2,
+               let sport = SportType.uploadable(activity.sport.flatMap { $0 == .other ? nil : $0 } ?? parsed.sport, points: parsed.points) {
+                parsed.sport = sport
                 do {
                     outcome = try await upload(
                         parsed,
@@ -203,9 +204,15 @@ actor ActivitySync {
         while progress.phase != .done {
             let batch = try await healthKit.newWorkouts()
             for workout in batch.workouts {
+                // Solo montaña: senderismo, trail, alpinismo… (una carrera con poco desnivel no)
+                guard let sport = SportType.uploadable(workout.sport, points: workout.points, distance: workout.distance,
+                                                     elevationGain: workout.elevationGain) else {
+                    progress.processed = min(progress.total, progress.processed + 1)
+                    continue
+                }
                 progress.current = "\(workout.sport.title) · \(workout.start.formatted(.dateTime.day().month(.abbreviated).year()))"
                 await report?(progress)
-                let parsed = ParsedTrack(name: nil, points: workout.points, sport: workout.sport)
+                let parsed = ParsedTrack(name: nil, points: workout.points, sport: sport)
                 let outcome = try await upload(
                     parsed,
                     source: .healthkit,
@@ -214,7 +221,8 @@ actor ActivitySync {
                     startDate: workout.start,
                     duration: workout.end.timeIntervalSince(workout.start),
                     distance: workout.distance,
-                    elevationGain: workout.elevationGain
+                    elevationGain: workout.elevationGain,
+                    sport: sport
                 )
                 outcomes.append(outcome)
                 progress.finishItem(outcome)
@@ -262,9 +270,12 @@ actor ActivitySync {
             await report?(progress)
             var outcome: Outcome?
             let fit: Data? = exercise.hasRoute ? try await api.polarFIT(id: exercise.id) : nil
-            if let fit, let parsed = try? FITParser.parse(data: fit), parsed.points.count >= 2 {
+            let parsedFIT = fit.flatMap { try? FITParser.parse(data: $0) }.flatMap { $0.points.count >= 2 ? $0 : nil }
+            if let parsed = parsedFIT,
+               let mountain = SportType.uploadable(parsed.sport == nil || parsed.sport == .other ? sport : parsed.sport,
+                                                 points: parsed.points, distance: exercise.distanceM) {
                 var track = parsed
-                if track.sport == nil || track.sport == .other { track.sport = sport }
+                track.sport = mountain
                 outcome = try await upload(
                     track,
                     source: .polar,
@@ -273,7 +284,7 @@ actor ActivitySync {
                     duration: exercise.durationS,
                     distance: exercise.distanceM
                 )
-            } else if sport.isMountain {
+            } else if parsedFIT == nil, sport.isMountain {
                 outcome = try await upload(
                     ParsedTrack(points: [], sport: sport),
                     source: .polar,

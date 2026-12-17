@@ -46,6 +46,20 @@ public enum SportType: String, Sendable, Codable, CaseIterable {
         return gain / (distance / 1000) > 25 ? .trailRunning : .running
     }
 
+    /// Con qué deporte se sube una salida de Apple Health, Polar o una exportación, o nil si no es de
+    /// montaña y no se sube. La carrera con más de 25 m de desnivel por km cuenta como trail; sin
+    /// deporte conocido, se sube.
+    public static func uploadable(_ sport: SportType?, points: [TrackPoint], distance: Double? = nil,
+                                  elevationGain: Double? = nil) -> SportType? {
+        guard let sport, sport != .other else { return sport ?? .other }
+        var result = sport
+        if sport == .running {
+            let estimate = points.count >= 2 ? RouteEstimate(points: points) : nil
+            result = refined(sport, distance: distance ?? estimate?.distance, elevationGain: elevationGain ?? estimate?.elevationGain)
+        }
+        return result.isMountain ? result : nil
+    }
+
     /// Deporte FIT (`sport`, mensaje `session`), según el perfil del FIT SDK.
     public init(fitSport: UInt8, subSport: UInt8? = nil) {
         switch fitSport {
