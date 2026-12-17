@@ -103,6 +103,42 @@ extension Shelf where Peek == EmptyView {
     }
 }
 
+/// Bloque: el mismo aspecto que un estante (fondo gris suave, esquinas pequeñas y un filo fino), sin
+/// plegarse. Su título en versalitas, un resumen debajo y una acción a la derecha («Ver todas»).
+struct Block<Action: View, Content: View>: View {
+    var title: String
+    var summary: String? = nil
+    @ViewBuilder var action: () -> Action
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.s) {
+                Text(title.uppercased())
+                    .font(.sarrio(12, .semibold))
+                    .tracking(1.4)
+                    .foregroundStyle(Theme.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Theme.Spacing.s)
+                action()
+            }
+            .accessibilityAddTraits(.isHeader)
+            if let summary {
+                Text(summary)
+                    .font(.sarrio(13).monospacedDigit())
+                    .foregroundStyle(Theme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 3)
+            }
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Colors.groupedBackground, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).stroke(Theme.Colors.separator, lineWidth: 0.5))
+    }
+}
+
 /// La silueta de un estante de picos (`SarrioKit.ShelfSilhouette`): la sierra en línea fina de acento
 /// con un relleno suave, la de detrás más clara, la nieve de las cimas altas y tus cimas marcadas.
 struct ShelfSilhouetteView: View {

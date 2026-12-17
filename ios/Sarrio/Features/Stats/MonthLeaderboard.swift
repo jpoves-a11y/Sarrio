@@ -1,51 +1,5 @@
 import SwiftUI
 
-/// En Perfil: tu año en tres cifras grandes y el acceso a las estadísticas completas.
-struct YearStrip: View {
-    @Environment(\.apiClient) private var api
-    @State private var totals: UserStats.Totals?
-    private let year = Calendar.current.component(.year, from: .now)
-
-    var body: some View {
-        NavigationLink { StatsView() } label: {
-            VStack(alignment: .leading, spacing: Theme.Spacing.m) {
-                HStack {
-                    Text("TU \(String(year))")
-                        .font(.sarrio(12, .semibold)).tracking(1.4)
-                        .foregroundStyle(Theme.Colors.textSecondary)
-                    Spacer()
-                    Text("Ver estadísticas")
-                        .font(.sarrio(14, .semibold))
-                        .foregroundStyle(Theme.Colors.accent)
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.Colors.accent)
-                }
-                HStack(spacing: 0) {
-                    figure((totals?.gain ?? 0).groupedInteger, "m D+")
-                    figure(((totals?.distance ?? 0) / 1000).groupedInteger, "km")
-                    figure("\(totals?.summits ?? 0)", "cimas")
-                }
-            }
-            .padding(.vertical, Theme.Spacing.m)
-            .contentShape(Rectangle())
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.Colors.separator).frame(height: 0.5) }
-        }
-        .buttonStyle(.pressableCard)
-        .task { totals = (try? await api.stats(year: year))?.totals }
-    }
-
-    private func figure(_ value: String, _ unit: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(value)
-                .font(.sarrio(26, .semibold).monospacedDigit())
-                .foregroundStyle(Theme.Colors.textPrimary)
-                .contentTransition(.numericText())
-                .minimumScaleFactor(0.6)
-            Text(unit).font(.sarrio(12)).foregroundStyle(Theme.Colors.textSecondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 /// En Amigos: la clasificación del mes entre tus amigos y tú (m D+, cimas o km).
 struct MonthLeaderboard: View {
     @Environment(\.apiClient) private var api

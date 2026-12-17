@@ -295,3 +295,8 @@ extension Double {
     /// "3.404" (separador de miles, sin decimales).
     var groupedInteger: String { Int(self.rounded()).formatted(.number.grouping(.automatic)) }
 }
+
+extension Int {
+    /// "1.204" (separador de miles).
+    var groupedInteger: String { formatted(.number.grouping(.automatic)) }
+}

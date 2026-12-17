@@ -2,6 +2,11 @@ import SarrioKit
 import UIKit
 import WidgetKit
 
+extension Notification.Name {
+    /// Hay vistas 3D nuevas de tu cima más alta o de la favorita.
+    static let sarrioPeakViewsRendered = Notification.Name("sarrio.peakViewsRendered")
+}
+
 /// Lo que ven los widgets. La app lo deja en el App Group (`WidgetShared`) al cargar tu biblioteca y
 /// tus emblemas, pinta las vistas 3D de la cima más alta y de la favorita cuando cambian (o cada
 /// semana) y avisa a WidgetKit. Sin App Group (una build sin firmar) no hace nada.
@@ -76,8 +81,24 @@ final class WidgetPublisher {
                 WidgetShared.save(latest)
                 Self.removeUnused(latest)
                 WidgetCenter.shared.reloadTimelines(ofKind: WidgetShared.peakKind)
+                // La portada del perfil usa las mismas vistas
+                NotificationCenter.default.post(name: .sarrioPeakViewsRendered, object: nil)
             }
         }
+    }
+
+    /// Una de las vistas 3D ya pintadas de una cima (la de esta hora, como el widget), si las hay.
+    static func view(ofPeak id: Int64, at date: Date = .now) -> UIImage? {
+        guard let snapshot = WidgetShared.load(),
+              let entry = [snapshot.highest, snapshot.favorite].compactMap({ $0 }).first(where: { $0.id == id && !$0.images.isEmpty })
+        else { return nil }
+        let hour = Calendar.current.component(.hour, from: date)
+        let names = entry.images
+        for k in 0 ..< names.count {
+            let name = names[(hour + k) % names.count]
+            if let url = WidgetShared.file(name), let image = UIImage(contentsOfFile: url.path()) { return image }
+        }
+        return nil
     }
 
     private static func isFresh(_ entry: WidgetSnapshot.PeakEntry) -> Bool {
