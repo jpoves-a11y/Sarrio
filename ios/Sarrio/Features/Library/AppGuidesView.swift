@@ -4,6 +4,13 @@ import SwiftUI
 struct AppGuidesView: View {
     /// Abrir el diseñador de rutas (cierra «Añadir rutas» antes).
     var onDesign: (() -> Void)?
+    /// Solo estas apps (abiertas), en vez de todas.
+    var only: [String]? = nil
+
+    private var shown: [Guide] { only.map { names in Self.guides.filter { names.contains($0.app) } } ?? Self.guides }
+    private var isSingle: Bool { shown.count == 1 }
+    /// Wikiloc y Komoot cobran por exportar desde el móvil
+    private var showsDesktopNote: Bool { shown.contains { ["Wikiloc", "Komoot"].contains($0.app) } }
 
     struct Guide: Identifiable {
         var app: String
@@ -46,15 +53,18 @@ struct AppGuidesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.l) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Desde otra app")
+                    Text(isSingle ? "Desde \(shown[0].app)" : "Desde otra app")
                         .font(.sarrio(24, .semibold))
                         .foregroundStyle(Theme.Colors.textPrimary)
-                    Text("Abre la salida en tu app, toca Compartir o Exportar y elige Sarrio. Te preguntaremos si la has hecho o la quieres hacer. Si Sarrio no aparece, guárdala en Archivos y elígela desde «Elegir archivos».")
-                        .font(.sarrio(15))
-                        .foregroundStyle(Theme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if only == nil {
+                        Text("Abre la salida en tu app, toca Compartir o Exportar y elige Sarrio. Te preguntaremos si la has hecho o la quieres hacer. Si Sarrio no aparece, guárdala en Archivos y elígela desde «Elegir archivos».")
+                            .font(.sarrio(15))
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 // Wikiloc y Komoot cobran por exportar desde el móvil
+                if showsDesktopNote {
                 VStack(alignment: .leading, spacing: Theme.Spacing.s) {
                     Label("Wikiloc y Komoot: gratis desde el ordenador", systemImage: "desktopcomputer")
                         .font(.sarrio(16, .semibold))
@@ -73,11 +83,12 @@ struct AppGuidesView: View {
                 }
                 .padding(.vertical, Theme.Spacing.s)
                 .overlay(alignment: .bottom) { Rectangle().fill(Theme.Colors.separator).frame(height: 0.5) }
+                }
 
                 VStack(spacing: 0) {
                     SectionHeader(title: "Paso a paso")
-                    ForEach(Array(Self.guides.enumerated()), id: \.element.id) { index, guide in
-                        GuideRow(guide: guide).staggeredAppear(index + 1)
+                    ForEach(Array(shown.enumerated()), id: \.element.id) { index, guide in
+                        GuideRow(guide: guide, open: isSingle).staggeredAppear(index + 1)
                     }
                 }
                 Text("Los menús de cada app pueden cambiar con sus versiones.")
@@ -93,7 +104,12 @@ struct AppGuidesView: View {
 
 private struct GuideRow: View {
     var guide: AppGuidesView.Guide
-    @State private var open = false
+    @State private var open: Bool
+
+    init(guide: AppGuidesView.Guide, open: Bool = false) {
+        self.guide = guide
+        _open = State(initialValue: open)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {

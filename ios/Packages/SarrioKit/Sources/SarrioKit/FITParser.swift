@@ -12,6 +12,7 @@ public enum FITParser {
     static let semicircle = 180.0 / 2_147_483_648.0
 
     private enum Message {
+        static let fileID: UInt16 = 0
         static let session: UInt16 = 18
         static let record: UInt16 = 20
     }
@@ -29,19 +30,21 @@ public enum FITParser {
         let bytes = [UInt8](data)
         var points: [TrackPoint] = []
         var sport: SportType?
+        var clues = TrackClues()
         var offset = 0
         // Un archivo puede llevar varios FIT seguidos.
         while offset + 12 <= bytes.count {
-            let end = try parseFile(bytes, at: offset, points: &points, sport: &sport)
+            let end = try parseFile(bytes, at: offset, points: &points, sport: &sport, clues: &clues)
             guard end > offset else { break }
             offset = end
         }
         guard !points.isEmpty else { throw TrackParseError.noPoints }
-        return ParsedTrack(name: nil, points: points, sport: sport)
+        return ParsedTrack(name: nil, points: points, sport: sport, clues: clues)
     }
 
     /// Lee un FIT empezando en `start` y devuelve dónde termina (incluido el CRC).
-    private static func parseFile(_ b: [UInt8], at start: Int, points: inout [TrackPoint], sport: inout SportType?) throws -> Int {
+    private static func parseFile(_ b: [UInt8], at start: Int, points: inout [TrackPoint], sport: inout SportType?,
+                                  clues: inout TrackClues) throws -> Int {
         let headerSize = Int(b[start])
         guard headerSize == 12 || headerSize == 14, start + headerSize <= b.count else {
             throw TrackParseError.invalidFIT("cabecera")
@@ -67,7 +70,7 @@ public enum FITParser {
                 lastTimestamp = ts
                 guard let def = definitions[local] else { throw TrackParseError.invalidFIT("mensaje sin definición") }
                 i = try readData(b, at: i, end: end, def: def, compressedTimestamp: ts,
-                                 lastTimestamp: &lastTimestamp, points: &points, sport: &sport)
+                                 lastTimestamp: &lastTimestamp, points: &points, sport: &sport, clues: &clues)
             } else if header & 0x40 != 0 {
                 // Mensaje de definición.
                 let local = header & 0x0F
@@ -95,14 +98,15 @@ public enum FITParser {
             } else {
                 guard let def = definitions[header & 0x0F] else { throw TrackParseError.invalidFIT("mensaje sin definición") }
                 i = try readData(b, at: i, end: end, def: def, compressedTimestamp: nil,
-                                 lastTimestamp: &lastTimestamp, points: &points, sport: &sport)
+                                 lastTimestamp: &lastTimestamp, points: &points, sport: &sport, clues: &clues)
             }
         }
         return end + 2 // CRC del archivo
     }
 
     private static func readData(_ b: [UInt8], at start: Int, end: Int, def: Definition, compressedTimestamp: UInt32?,
-                                 lastTimestamp: inout UInt32, points: inout [TrackPoint], sport: inout SportType?) throws -> Int {
+                                 lastTimestamp: inout UInt32, points: inout [TrackPoint], sport: inout SportType?,
+                                 clues: inout TrackClues) throws -> Int {
         let total = def.fields.reduce(0) { $0 + $1.size } + def.developerBytes
         guard start + total <= end else { throw TrackParseError.invalidFIT("mensaje truncado") }
 
@@ -120,7 +124,17 @@ public enum FITParser {
         if let ts = uint(253, size: 4), ts != 0xFFFF_FFFF { lastTimestamp = UInt32(ts) }
 
         switch def.global {
+        case Message.fileID:
+            // Tipo de archivo: 4 actividad, 6 curso (un recorrido para seguir)
+            if let type = uint(0, size: 1) {
+                if type == 4 { clues.kind = .activity } else if type == 6 { clues.kind = .course }
+            }
         case Message.record:
+            // Sensores: pulso, cadencia, potencia y temperatura (con un valor válido)
+            if let hr = uint(3, size: 1), hr != 0xFF, hr > 0 { clues.sensors.insert(.heartRate) }
+            if let cad = uint(4, size: 1), cad != 0xFF, cad > 0 { clues.sensors.insert(.cadence) }
+            if let power = uint(7, size: 2), power != 0xFFFF, power > 0 { clues.sensors.insert(.power) }
+            if let temp = uint(13, size: 1), temp != 0x7F { clues.sensors.insert(.temperature) }
             guard let rawLat = uint(0, size: 4), let rawLon = uint(1, size: 4),
                   rawLat != 0x7FFF_FFFF, rawLon != 0x7FFF_FFFF else { break }
             let lat = Double(Int32(bitPattern: UInt32(rawLat))) * semicircle

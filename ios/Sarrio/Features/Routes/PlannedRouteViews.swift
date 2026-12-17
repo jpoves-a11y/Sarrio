@@ -4,20 +4,131 @@ import SwiftUI
 
 // MARK: - ¿Hecha o por hacer?
 
-/// Al importar un archivo suelto: ¿es una salida que has hecho o una ruta que quieres hacer?
-/// La respuesta sugerida (sin horas o con fechas futuras → por hacer) va como botón principal.
+/// Al importar un archivo suelto. Si el archivo deja claro lo que es (`TrackOrigin`), una tarjeta con
+/// dónde va y lo que se ha visto en él, para confirmar o cambiarlo; si no, la pregunta, con la
+/// opción más probable destacada.
 struct ImportIntentSheet: View {
     var pending: LibraryStore.PendingImport
     var choose: (_ planned: Bool) -> Void
 
+    private var reading: TrackOrigin.Reading { pending.reading }
+    private var detected: Bool? {
+        switch reading.verdict {
+        case .planned: true
+        case .done: false
+        case .unsure: nil
+        }
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.l) {
+            if let planned = detected { verdict(planned) } else { question }
+            Spacer(minLength: 0)
+        }
+        .padding(Theme.Spacing.m)
+        .background(Theme.Colors.page)
+    }
+
+    // MARK: Lo dice el archivo
+
+    private func verdict(_ planned: Bool) -> some View {
+        // Si lo eligió el usuario en el +, el archivo le lleva la contraria: se le cuenta y elige
+        let contradicts = pending.requested != nil
+        let title = contradicts
+            ? (planned ? "Parece una ruta para hacer" : "Parece una salida que has hecho")
+            : (planned ? "La guardamos en Por hacer" : "La añadimos a tus salidas")
+        return VStack(alignment: .leading, spacing: Theme.Spacing.m) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(planned ? "RUTA PARA HACER" : "SALIDA TUYA")
+                    .font(.sarrio(12, .semibold)).tracking(1.2)
+                    .foregroundStyle(Theme.Colors.accent)
+                Text(title)
+                    .font(.sarrio(24, .semibold))
+                    .foregroundStyle(Theme.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(summary)
+                    .font(.sarrio(15))
+                    .foregroundStyle(Theme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, Theme.Spacing.l)
+            VStack(spacing: 0) {
+                ForEach(facts, id: \.label) { fact in
+                    HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.m) {
+                        Text(fact.label)
+                            .font(.sarrio(14, .semibold))
+                            .foregroundStyle(Theme.Colors.textPrimary)
+                            .frame(width: 92, alignment: .leading)
+                        Text(fact.value)
+                            .font(.sarrio(14))
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 8)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Theme.Colors.separator).frame(height: 0.5) }
+                }
+            }
+            HStack(spacing: Theme.Spacing.s) {
+                Button(contradicts ? (planned ? "Guardarla en Por hacer" : "Añadirla a mis salidas") : "Vale") { choose(planned) }
+                    .buttonStyle(.primary)
+                Button(planned ? (contradicts ? "Añadirla a mis salidas" : "La he hecho yo")
+                               : (contradicts ? "Guardarla en Por hacer" : "Es para hacer")) { choose(!planned) }
+                    .buttonStyle(.secondary)
+            }
+        }
+    }
+
+    private var summary: String {
+        "\(pending.name) · \((pending.distance / 1000).formatted(.number.precision(.fractionLength(1)))) km · \(pending.elevationGain.groupedInteger) m+"
+    }
+
+    /// Lo que se ha visto en el archivo, en pocas palabras.
+    private var facts: [(label: String, value: String)] {
+        var out: [(label: String, value: String)] = []
+        if let site = reading.site { out.append(("De dónde viene", site)) }
+        if let duration = reading.duration, let speed = reading.averageSpeed {
+            let km = (reading.distance / 1000).formatted(.number.precision(.fractionLength(0 ... 1)))
+            let kmh = speed.formatted(.number.precision(.fractionLength(1)))
+            if reading.reason == .impossibleSpeed {
+                out.append(("Horas", "\(Int((duration / 3600).rounded())) h para \(km) km: \(kmh) km/h de media"))
+            } else {
+                out.append(("Horas", "\(Self.duration(duration)), a \(kmh) km/h"))
+            }
+        } else {
+            out.append(("Horas", "sin horas"))
+        }
+        let points = reading.pointCount.formatted(.number.grouping(.automatic))
+        if let interval = reading.interval, interval <= 60 {
+            out.append(("Puntos", interval <= 1.5 ? "\(points), uno cada segundo" : "\(points), uno cada \(Int(interval.rounded())) s"))
+        } else {
+            out.append(("Puntos", "\(points), uno cada \(Int(reading.pointSpacing.rounded())) m"))
+        }
+        if !reading.sensors.isEmpty {
+            let names: [TrackClues.Sensor: String] = [.heartRate: "pulso", .cadence: "cadencia", .power: "potencia", .temperature: "temperatura"]
+            out.append(("Sensores", TrackClues.Sensor.allCases.filter(reading.sensors.contains).compactMap { names[$0] }.joined(separator: ", ")))
+        }
+        if detected == false, let start = reading.start {
+            out.append(("Fecha", start.formatted(.dateTime.day().month(.abbreviated).year())))
+        }
+        return out
+    }
+
+    private static func duration(_ seconds: TimeInterval) -> String {
+        let minutes = Int((seconds / 60).rounded())
+        return minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
+    }
+
+    // MARK: No está claro: se pregunta
+
+    private var question: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.l) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("¿La has hecho o la quieres hacer?")
                     .font(.sarrio(24, .semibold))
                     .foregroundStyle(Theme.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(pending.name) · \((pending.distance / 1000).formatted(.number.precision(.fractionLength(1)))) km · \(pending.elevationGain.groupedInteger) m+")
+                Text(summary)
                     .font(.sarrio(15))
                     .foregroundStyle(Theme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -38,17 +149,7 @@ struct ImportIntentSheet: View {
                     detail: "La guardamos en Por hacer, con sus cimas y el tiempo estimado."
                 )
             }
-
-            if pending.suggestsPlanned {
-                Text("El archivo no trae las horas de una salida grabada: parece una ruta descargada.")
-                    .font(.sarrio(13))
-                    .foregroundStyle(Theme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
         }
-        .padding(Theme.Spacing.m)
-        .background(Theme.Colors.page)
     }
 
     private func option(planned: Bool, icon: String, title: String, detail: String) -> some View {

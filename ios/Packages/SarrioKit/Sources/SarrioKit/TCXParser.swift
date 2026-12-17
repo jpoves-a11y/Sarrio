@@ -14,6 +14,8 @@ public final class TCXParser: NSObject, XMLParserDelegate {
     private var inTrackpoint = false
     private var sport: SportType?
     private var notes: String?
+    private var clues = TrackClues()
+    private var inCreatorOrAuthor = false
 
     nonisolated(unsafe) private static let isoFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f
@@ -30,7 +32,7 @@ public final class TCXParser: NSObject, XMLParserDelegate {
             throw TrackParseError.invalidXML(parser.parserError?.localizedDescription ?? "unknown")
         }
         guard !delegate.points.isEmpty else { throw TrackParseError.noPoints }
-        return ParsedTrack(name: delegate.notes, points: delegate.points, sport: delegate.sport)
+        return ParsedTrack(name: delegate.notes, points: delegate.points, sport: delegate.sport, clues: delegate.clues)
     }
 
     public func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
@@ -42,6 +44,11 @@ public final class TCXParser: NSObject, XMLParserDelegate {
             lat = nil; lon = nil; elevation = nil; time = nil
         case "Activity":
             if sport == nil, let s = attributes["Sport"] { sport = SportType(tcxSport: s) }
+            if clues.kind == nil { clues.kind = .activity }
+        case "Course":
+            if clues.kind == nil { clues.kind = .course }
+        case "Creator", "Author":
+            inCreatorOrAuthor = true
         default: break
         }
     }
@@ -58,6 +65,13 @@ public final class TCXParser: NSObject, XMLParserDelegate {
             time = Self.isoFormatter.date(from: value) ?? Self.isoFractional.date(from: value)
         case "Notes" where !inTrackpoint:
             if notes == nil, !value.isEmpty { notes = value }
+        case "Name" where inCreatorOrAuthor:
+            if clues.creator == nil, !value.isEmpty { clues.creator = value }
+        case "Creator", "Author":
+            inCreatorOrAuthor = false
+        case "HeartRateBpm": clues.sensors.insert(.heartRate)
+        case "Cadence", "RunCadence": if (Double(value) ?? 0) > 0 { clues.sensors.insert(.cadence) }
+        case "Watts": if (Double(value) ?? 0) > 0 { clues.sensors.insert(.power) }
         case "Trackpoint":
             // Los puntos sin posición (p. ej. pulsaciones en cinta) se ignoran.
             if let lat, let lon { points.append(TrackPoint(latitude: lat, longitude: lon, elevation: elevation, time: time)) }

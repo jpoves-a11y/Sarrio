@@ -111,22 +111,34 @@ final class LibraryStore {
 
     // MARK: Un archivo: ¿hecha o por hacer?
 
-    /// Un archivo suelto esperando a que el usuario diga si la salida la ha hecho o la quiere hacer.
+    /// Un archivo suelto esperando a que el usuario confirme dónde va (o lo diga, si no está claro).
     struct PendingImport: Identifiable {
         let id = UUID()
         var data: Data
         var name: String
         var fileExtension: String
-        /// Sin horas o con fechas futuras: parece una ruta para hacer (Wikiloc, Komoot…).
-        var suggestsPlanned: Bool
+        /// Lo que dice el archivo: salida hecha, ruta para hacer o no está claro (`TrackOrigin`).
+        var reading: TrackOrigin.Reading
+        /// Dónde lo quería guardar el usuario al elegirlo en el + (nil: llegó de otra app).
+        var requested: TrackOrigin.Verdict?
         var distance: Double
         var elevationGain: Double
+
+        /// La opción que va destacada.
+        var suggestsPlanned: Bool {
+            switch reading.verdict {
+            case .planned: true
+            case .done: false
+            case .unsure: reading.duration == nil
+            }
+        }
     }
 
     var pendingImport: PendingImport?
 
-    /// Un archivo elegido, abierto con Sarrio o compartido: primero se lee y luego se pregunta.
-    func importFile(at url: URL) async {
+    /// Un archivo elegido, abierto con Sarrio o compartido. `requested`: lo que eligió el usuario en el +
+    /// (para hacer o ya hecha); nil si llegó de otra app.
+    func importFile(at url: URL, as requested: TrackOrigin.Verdict? = nil) async {
         if url.pathExtension.lowercased() == "zip" {
             await importStravaExport(at: url)
             return
@@ -137,10 +149,12 @@ final class LibraryStore {
             errorMessage = "No se ha podido leer el archivo."
             return
         }
-        ask(data: data, name: url.deletingPathExtension().lastPathComponent, fileExtension: url.pathExtension)
+        await place(data: data, name: url.deletingPathExtension().lastPathComponent, fileExtension: url.pathExtension, requested: requested)
     }
 
-    private func ask(data: Data, name: String, fileExtension: String) {
+    /// Lo guarda donde toca: directo si coincide con lo que eligió el usuario; si no, o si llega de
+    /// otra app, la tarjeta con lo que dice el archivo (o la pregunta, si no está claro).
+    private func place(data: Data, name: String, fileExtension: String, requested: TrackOrigin.Verdict?) async {
         let format = TrackFileFormat(fileExtension: fileExtension) ?? TrackFileFormat(sniffing: data)
         guard let format else {
             errorMessage = ActivitySync.SyncError.unsupportedFile(fileExtension).localizedDescription
@@ -151,14 +165,24 @@ final class LibraryStore {
             return
         }
         let estimate = RouteEstimate(points: parsed.points)
-        pendingImport = PendingImport(
+        let reading = TrackOrigin.read(parsed)
+        let pending = PendingImport(
             data: data,
             name: parsed.name ?? name,
             fileExtension: fileExtension,
-            suggestsPlanned: TrackFile.suggestsPlanned(parsed),
+            reading: reading,
+            requested: requested,
             distance: estimate.distance,
             elevationGain: estimate.elevationGain
         )
+        switch (requested, reading.verdict) {
+        case (.planned?, .planned), (.planned?, .unsure):
+            await resolve(pending, planned: true)
+        case (.done?, .done), (.done?, .unsure):
+            await resolve(pending, planned: false)
+        default:
+            pendingImport = pending
+        }
     }
 
     /// La respuesta a la pregunta: como salida hecha (con sus cumbres) o como ruta por hacer.
@@ -239,10 +263,33 @@ final class LibraryStore {
         for archive in urls where archive.pathExtension.lowercased() == "zip" { await importStravaExport(at: archive) }
         let files = urls.filter { $0.pathExtension.lowercased() != "zip" }
         if files.count == 1 {
-            await importFile(at: files[0])
-        } else if files.count > 1, let result = await importBatch(files, fromInbox: false), !result.failures.isEmpty {
-            errorMessage = "No se han podido leer:\n" + result.failures.joined(separator: "\n")
+            await importFile(at: files[0], as: .done)
+        } else if files.count > 1 {
+            // Las que son claramente rutas para hacer (de Wikiloc, sin horas…) van a Por hacer, no a tus salidas
+            var outings: [URL] = []
+            for url in files {
+                if let route = plannedRoute(at: url) {
+                    await plannedRoutes.save(data: route.data, name: route.name, fileExtension: url.pathExtension)
+                } else {
+                    outings.append(url)
+                }
+            }
+            plannedRoutes.justSaved = nil
+            if !outings.isEmpty, let result = await importBatch(outings, fromInbox: false), !result.failures.isEmpty {
+                errorMessage = "No se han podido leer:\n" + result.failures.joined(separator: "\n")
+            }
         }
+    }
+
+    /// El archivo, si es claramente una ruta para hacer.
+    private func plannedRoute(at url: URL) -> (data: Data, name: String)? {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let format = TrackFileFormat(fileExtension: url.pathExtension) ?? TrackFileFormat(sniffing: data),
+              let parsed = try? TrackFile.parse(data: data, format: format),
+              TrackOrigin.read(parsed).verdict == .planned else { return nil }
+        return (data, parsed.name ?? url.deletingPathExtension().lastPathComponent)
     }
 
     /// `nil` si se ha cortado (sin conexión) o ya había otra tanda en marcha.

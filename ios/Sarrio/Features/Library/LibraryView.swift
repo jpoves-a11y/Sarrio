@@ -91,7 +91,7 @@ struct LibraryView: View {
             ImportIntentSheet(pending: pending) { planned in
                 Task { await store.resolve(pending, planned: planned) }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
             .presentationCornerRadius(Theme.Radius.hero)
         }
         // Una ruta recién guardada: su ficha, en «Por hacer»
