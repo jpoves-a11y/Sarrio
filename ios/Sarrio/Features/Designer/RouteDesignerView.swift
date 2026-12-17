@@ -25,49 +25,68 @@ struct RouteDesignerView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            if let model {
-                DesignerMapView(
-                    center: model.center,
-                    overlay: model.overlay,
-                    overlayVersion: model.overlayVersion,
-                    showTrails: model.showTrails,
-                    peaks: model.mapPeaks,
-                    waypoints: model.design.waypoints,
-                    route: model.route,
-                    track: model.analysis?.track ?? [],
-                    trackSegments: model.analysis?.trackSegments ?? [],
-                    colorMode: model.colorMode,
-                    resultVersion: model.resultVersion,
-                    scrubPoint: model.scrubPoint,
-                    fitToken: model.fitToken,
-                    onTapMap: { model.tapMap($0) },
-                    onTapRoute: { model.tapRoute($0) },
-                    onTapPeak: { model.tapPeak($0) },
-                    onTapPlace: { model.selectedPlace = $0 },
-                    onMoveWaypoint: { model.move($0, to: $1) },
-                    onIdle: { center, zoom in
-                        Task { await model.cameraIdle(at: GeoPoint(lat: center.latitude, lon: center.longitude), zoom: zoom) }
-                    }
-                )
-                .ignoresSafeArea()
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                if let model {
+                    DesignerMapView(
+                        center: model.center,
+                        overlay: model.overlay,
+                        overlayVersion: model.overlayVersion,
+                        showTrails: model.showTrails,
+                        peaks: model.mapPeaks,
+                        waypoints: model.design.waypoints,
+                        route: model.route,
+                        track: model.analysis?.track ?? [],
+                        trackSegments: model.analysis?.trackSegments ?? [],
+                        colorMode: model.colorMode,
+                        resultVersion: model.resultVersion,
+                        scrubPoint: model.scrubPoint,
+                        fitToken: model.fitToken,
+                        destination: model.destination,
+                        approachLines: model.stage == .suggestions ? model.approaches.map(\.approach.outbound) : [],
+                        approachLabels: model.approachLabels,
+                        approachTimes: model.approaches.map { Self.shortDuration($0.analysis.duration) },
+                        selectedApproach: model.selectedApproach,
+                        approachVersion: model.approachVersion,
+                        editable: model.stage == .editing,
+                        ending: model.design.ending,
+                        fitBottom: fitBottom(model, height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom),
+                        onTapMap: { model.tapMap($0) },
+                        onTapRoute: { model.tapRoute($0) },
+                        onTapPeak: { model.tapPeak($0) },
+                        onTapPlace: { model.tapPlace($0) },
+                        onMoveWaypoint: { model.move($0, to: $1) },
+                        onTapApproach: { index in withAnimation(Theme.Motion.snappy) { model.selectedApproach = index } },
+                        onIdle: { center, zoom in
+                            Task { await model.cameraIdle(at: GeoPoint(lat: center.latitude, lon: center.longitude), zoom: zoom) }
+                        }
+                    )
+                    .ignoresSafeArea()
 
-                VStack(spacing: Theme.Spacing.s) {
-                    topBar(model)
-                    if case let .loading(loading) = model.status {
-                        DesignerLoadingCard(loading: loading)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                    VStack(spacing: Theme.Spacing.s) {
+                        topBar(model)
+                        if case let .loading(loading) = model.status {
+                            DesignerLoadingCard(loading: loading)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+                        if let place = model.selectedPlace { placeCard(place, model) }
                     }
-                    if let place = model.selectedPlace { placeCard(place, model) }
+                    .padding(.horizontal, Theme.Spacing.m)
+                    .animation(Theme.Motion.spring, value: model.selectedPlace?.id)
+                    .animation(Theme.Motion.spring, value: model.isLoading)
+                    .animation(Theme.Motion.spring, value: model.stage)
                 }
-                .padding(.horizontal, Theme.Spacing.m)
-                .animation(Theme.Motion.spring, value: model.selectedPlace?.id)
-                .animation(Theme.Motion.spring, value: model.isLoading)
             }
+        }
+        // Eligiendo adónde y por dónde, la hoja a media pantalla; editando, plegada con las cifras
+        .onChange(of: model?.stage) { _, stage in
+            guard let stage else { return }
+            withAnimation(Theme.Motion.spring) { detent = stage == .editing ? DesignerPanel.collapsed : .medium }
         }
         .task {
             guard model == nil else { return }
             let created = RouteDesignerModel(peakPackStore: peakPackStore, center: initialCenter, peak: request.peak, editing: request.route)
+            detent = created.stage == .editing ? DesignerPanel.collapsed : .medium
             model = created
             // La hoja, ya con la pantalla a la vista
             try? await Task.sleep(for: .milliseconds(350))
@@ -88,7 +107,53 @@ struct RouteDesignerView: View {
 
     // MARK: Arriba
 
-    private func topBar(_ model: RouteDesignerModel) -> some View {
+    @ViewBuilder private func topBar(_ model: RouteDesignerModel) -> some View {
+        switch model.stage {
+        case .suggestions, .manual:
+            HStack(spacing: Theme.Spacing.s) {
+                Button { model.back() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.Colors.textPrimary)
+                        .frame(width: 40, height: 40)
+                        .background(Theme.Colors.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+                        .elevation(.medium)
+                }
+                .accessibilityLabel("Atrás")
+                if let destination = model.destination { destinationPill(destination, model) }
+            }
+        case .destination, .editing:
+            editingBar(model)
+        }
+    }
+
+    /// Adónde se va, con «Cambiar».
+    private func destinationPill(_ destination: RouteDesign.Waypoint, _ model: RouteDesignerModel) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "flag.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.Colors.accent)
+            Text(destination.name ?? "Punto del mapa")
+                .font(.sarrio(15, .semibold))
+                .foregroundStyle(Theme.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let ele = destination.ele {
+                Text("\(ele.groupedInteger) m")
+                    .font(.sarrio(14).monospacedDigit())
+                    .foregroundStyle(Theme.Colors.textSecondary)
+            }
+            Spacer(minLength: Theme.Spacing.xs)
+            Button("Cambiar") { model.changeDestination() }
+                .font(.sarrio(14, .semibold))
+                .foregroundStyle(Theme.Colors.accent)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 40)
+        .background(Theme.Colors.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+        .elevation(.medium)
+    }
+
+    private func editingBar(_ model: RouteDesignerModel) -> some View {
         HStack(spacing: Theme.Spacing.s) {
             Button { requestClose(model) } label: {
                 Image(systemName: "xmark")
@@ -103,15 +168,17 @@ struct RouteDesignerView: View {
             statusChip(model)
             Spacer(minLength: 0)
 
-            Button { model.refit() } label: {
-                Image(systemName: "viewfinder")
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(Theme.Colors.accent)
-                    .frame(width: 40, height: 40)
-                    .background(Theme.Colors.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
-                    .elevation(.medium)
+            if model.stage == .editing {
+                Button { model.refit() } label: {
+                    Image(systemName: "viewfinder")
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(Theme.Colors.accent)
+                        .frame(width: 40, height: 40)
+                        .background(Theme.Colors.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+                        .elevation(.medium)
+                }
+                .accessibilityLabel("Encuadrar la ruta")
             }
-            .accessibilityLabel("Encuadrar la ruta")
 
             Menu {
                 Picker("Colorear la ruta por", selection: Binding(get: { model.colorMode }, set: { model.colorMode = $0 })) {
@@ -177,6 +244,17 @@ struct RouteDesignerView: View {
             if let capacity = place.capacity { parts.append("\(capacity) plazas") }
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// Lo que tapa la hoja por abajo: media pantalla al elegir, la hoja plegada al editar.
+    private func fitBottom(_ model: RouteDesignerModel, height: CGFloat) -> CGFloat {
+        model.stage == .editing ? 260 : height * 0.5 + 24
+    }
+
+    /// «4 h 05», «45 min» (de 5 en 5 minutos), para las etiquetas del mapa.
+    static func shortDuration(_ seconds: TimeInterval) -> String {
+        let minutes = Int((seconds / 300).rounded()) * 5
+        return minutes < 60 ? "\(max(5, minutes)) min" : String(format: "%d h %02d", minutes / 60, minutes % 60)
     }
 
     // MARK: Cerrar y guardar

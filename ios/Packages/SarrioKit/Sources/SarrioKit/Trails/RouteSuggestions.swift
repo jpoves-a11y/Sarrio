@@ -45,6 +45,89 @@ public enum RouteSuggestions {
         }
     }
 
+    // MARK: Rutas hasta un destino
+
+    /// Una manera de llegar al destino: sale de un aparcamiento o de un inicio de sendero y vuelve por
+    /// el mismo camino.
+    public struct Approach: Sendable, Identifiable {
+        public var place: TrailPlace
+        /// Lista para editar: la salida, el destino y vuelta por el mismo camino.
+        public var design: RouteDesign
+        public var route: DesignedRoute
+        /// La ida (de la salida al destino), para dibujarla.
+        public var outbound: [GeoPoint]
+        public var id: String { place.id }
+    }
+
+    /// Hasta `limit` rutas al destino desde las salidas de la zona, distintas entre sí: cada una sale de
+    /// otro sitio (a más de `spacing` metros) y comparte como mucho `maxShared` de su ida con las ya
+    /// elegidas. Por orden de tiempo andando (un solo cálculo hacia atrás desde el destino); se trazan
+    /// como mucho `attempts`.
+    public static func approaches(to destination: RouteDesign.Waypoint, places: [TrailPlace], designer: inout RouteDesigner,
+                                  profile: RouteProfile, limit: Int = 3, spacing: Double = 1_000, maxShared: Double = 0.5,
+                                  attempts: Int = 10) -> [Approach] {
+        let router = designer.router
+        let times = router.timesToward(destination.point, profile: profile)
+        guard !times.isEmpty else { return [] }
+        var ranked: [(place: TrailPlace, time: Double)] = []
+        for place in places where place.kind.isStart {
+            let near = router.network.nearest(to: place.point, radius: 300, limit: 4, profile: profile)
+            if let best = near.compactMap({ n in times[n.node].map { $0 + n.distance / TrailRouter.offTrailSpeed } }).min() {
+                ranked.append((place, best))
+            }
+        }
+        ranked.sort { $0.time < $1.time }
+
+        var chosen: [Approach] = []
+        var tried = 0
+        for candidate in ranked {
+            guard chosen.count < limit, tried < attempts else { break }
+            let p = candidate.place.point
+            if chosen.contains(where: { Geo.distance($0.place.point.lat, $0.place.point.lon, p.lat, p.lon) < spacing }) { continue }
+            // Al lado del destino no es una ruta
+            if Geo.distance(p.lat, p.lon, destination.lat, destination.lon) < 300 { continue }
+            tried += 1
+            let start = RouteDesign.Waypoint(point: p, kind: candidate.place.kind == .parking ? .parking : .start, name: candidate.place.title)
+            let plan = RouteDesign(waypoints: [start, destination], ending: .sameWay, profile: profile)
+            let route = designer.compute(plan)
+            guard route.issues.isEmpty, let returnStart = route.returnStart else { continue }
+            let outbound = Array(route.points[...returnStart])
+            if chosen.contains(where: { shared(outbound, with: $0.outbound) > maxShared }) { continue }
+            chosen.append(Approach(place: candidate.place, design: plan, route: route, outbound: outbound))
+        }
+        return chosen
+    }
+
+    /// La parte de `line` (por longitud) que va a menos de `within` metros de `other`.
+    static func shared(_ line: [GeoPoint], with other: [GeoPoint], within: Double = 25) -> Double {
+        let a = TrailRouter.densify(line, spacing: 20)
+        let b = TrailRouter.densify(other, spacing: 20)
+        guard a.count >= 2, !b.isEmpty else { return 0 }
+        let near = a.filter { p in b.contains { Geo.distance($0.lat, $0.lon, p.lat, p.lon) < within } }.count
+        return Double(near) / Double(a.count)
+    }
+
+    /// Dónde poner la etiqueta de cada línea (una por línea): el punto de su tramo central (del 25 % al
+    /// 75 %) más lejos de `avoid` y de las etiquetas ya puestas.
+    public static func labelPoints(for lines: [[GeoPoint]], avoid: [GeoPoint]) -> [GeoPoint] {
+        var placed: [GeoPoint] = []
+        for line in lines {
+            let dense = TrailRouter.densify(line, spacing: 40)
+            guard !dense.isEmpty else {
+                placed.append(line.first ?? avoid.first ?? GeoPoint(lat: 0, lon: 0))
+                continue
+            }
+            let lo = Int(Double(dense.count - 1) * 0.25), hi = max(lo, Int(Double(dense.count - 1) * 0.75))
+            var best = dense[(lo + hi) / 2], score = -1.0
+            for p in dense[lo ... hi] {
+                let d = (avoid + placed).map { Geo.distance($0.lat, $0.lon, p.lat, p.lon) }.min() ?? .infinity
+                if d > score { best = p; score = d }
+            }
+            placed.append(best)
+        }
+        return placed
+    }
+
     // MARK: Cimas cerca
 
     public struct NearbyPeak: Sendable, Identifiable {

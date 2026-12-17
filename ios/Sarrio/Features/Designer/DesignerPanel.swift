@@ -19,31 +19,20 @@ struct DesignerPanel: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.l) {
-                header
-                if let analysis = model.analysis {
-                    if !analysis.warnings.isEmpty { warnings(analysis) }
-                    suggestions
-                    waypoints(analysis)
-                    options
-                    if let plan = model.plan { elevation(analysis, plan) }
-                    terrain(analysis)
-                    if !analysis.markedRoutes.isEmpty { markedRoutes(analysis) }
-                    if !analysis.places.isEmpty { places(analysis) }
-                    Button(role: .destructive) { model.clear() } label: {
-                        Label("Empezar de nuevo", systemImage: "trash").font(.sarrio(15, .medium))
-                    }
-                    .frame(maxWidth: .infinity)
-                    Text("Senderos © OpenStreetMap. Revísala antes de ir.")
-                        .font(.sarrio(12))
-                        .foregroundStyle(Theme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    suggestions
-                    if !model.design.waypoints.isEmpty { options }
+                switch model.stage {
+                case .destination:
+                    DesignerDestinationStage(model: model) { searching = true }
+                case .suggestions:
+                    DesignerSuggestionsStage(model: model)
+                case .manual:
+                    DesignerManualStage(model: model)
+                case .editing:
+                    editor
                 }
             }
             .padding(Theme.Spacing.m)
             .padding(.top, Theme.Spacing.s)
+            .animation(Theme.Motion.spring, value: model.stage)
         }
         .background(Theme.Colors.page)
         .sheet(isPresented: $searching) {
@@ -68,6 +57,33 @@ struct DesignerPanel: View {
             }
             Button("Salir sin guardar", role: .destructive) { onClose() }
             Button("Seguir editando", role: .cancel) {}
+        }
+    }
+
+    // MARK: Editar
+
+    @ViewBuilder private var editor: some View {
+        header
+        if let analysis = model.analysis {
+            if !analysis.warnings.isEmpty { warnings(analysis) }
+            suggestions
+            waypoints(analysis)
+            options
+            if let plan = model.plan { elevation(analysis, plan) }
+            terrain(analysis)
+            if !analysis.markedRoutes.isEmpty { markedRoutes(analysis) }
+            if !analysis.places.isEmpty { places(analysis) }
+            Button(role: .destructive) { model.clear() } label: {
+                Label("Empezar de nuevo", systemImage: "trash").font(.sarrio(15, .medium))
+            }
+            .frame(maxWidth: .infinity)
+            Text("Senderos © OpenStreetMap. Revísala antes de ir.")
+                .font(.sarrio(12))
+                .foregroundStyle(Theme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            suggestions
+            if !model.design.waypoints.isEmpty { options }
         }
     }
 

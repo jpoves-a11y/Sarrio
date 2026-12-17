@@ -16,7 +16,12 @@ El plan completo por fases está en el README.
   - **¿Hecha o para hacer?** Al importar un archivo, `SarrioKit.TrackOrigin` lo decide con lo que el archivo dice de sí mismo (`TrackClues`: creador y enlaces, sensores, actividad o curso) y sus horas: sin horas, curso o ruta GPX, horas imposibles (< 0,5 o > 60 km/h), fecha futura o web de rutas (Wikiloc, Komoot…) → para hacer; sensores, actividad FIT/TCX o grabada cada ≤ 30 s a ritmo normal → hecha; si no, se pregunta. Si llega de otra app y está claro, una tarjeta para confirmar (`ImportIntentSheet`); si se eligió en el + y el archivo lo contradice, se avisa. Varios archivos como «ya hechas»: los que son claramente para hacer van a Por hacer.
   - **El +** (`AddRoutesView`): tres bloques que llenan la pantalla (Diseña tu ruta, Importar rutas para hacer, Importar rutas ya hechas) con sus iconos (`RouteDesignIcon`, `ImportPlannedIcon`, `FinishFlagsIcon`); cada bloque de importar abre su pantalla, y las preguntas frecuentes van en un enlace.
 - **Diseñador de rutas** (`Features/Designer`): rutas a pie por los senderos de OpenStreetMap, editables, que se guardan con nombre como ruta por hacer (`origin: designed`, con sus `waypoints` y `stats` para volver a editarlas; `PUT /v1/routes/:id`). Solo las ve su dueño: Perfil › Mis rutas y Cumbres › Por hacer.
-  - Se abre desde «Añadir rutas», Cumbres › Por hacer, la ficha de un pico, Perfil › Mis rutas y el Globo (a la izquierda de la lupa; con una cima elegida, empieza en ella). Su icono (`RouteDesignIcon`) es una ruta a puntos en S de la salida a una X, con un lápiz algo inclinado encima y un hueco en los puntos a su alrededor.
+  - Se abre desde «Añadir rutas», Cumbres › Por hacer, la ficha de un pico, Perfil › Mis rutas y el Globo (a la izquierda de la lupa; con una cima elegida, empieza en ella).
+  - Empieza por el destino (`RouteDesignerModel.Stage`: destino → rutas sugeridas → salida a mano → editor; los paneles en `DesignerStages.swift`):
+    - eliges adónde: el buscador, las cimas de la zona o cualquier punto del mapa;
+    - `SarrioKit.RouteSuggestions.approaches` propone hasta 3 rutas de ida y vuelta desde aparcamientos e inicios de sendero distintos (a más de 1 km entre sí y compartiendo como mucho la mitad de la ida). El mapa pinta la elegida opaca y las demás transparentes, cada una con su tiempo (`labelPoints`), y se eligen tocando la línea o la tarjeta;
+    - o eliges tú la salida (un «P» o el mapa), ida y vuelta, circular o solo ida y, si es solo ida, dónde acabas;
+    - «Usar esta ruta» lleva al editor de siempre. Su icono (`RouteDesignIcon`) es una ruta a puntos en S de la salida a una X, con un lápiz algo inclinado encima y un hueco en los puntos a su alrededor.
   - El motor es lógica pura en `SarrioKit/Trails`:
     - `TrailData`: lo que trae Overpass (caminos con tipo, superficie, acceso, dificultad SAC y si están poco marcados; rutas señalizadas GR/PR/SL; aparcamientos, salidas, fuentes, refugios y miradores);
     - `TrailRouter`: A* con la fórmula de Tobler, etapa a etapa, con `RouteProfile` (dificultad hasta T4 salvo que se permita T5-T6, evitar carreteras, preferir rutas señaladas, evitar privados). Una etapa sin camino se dibuja recta y avisa;
@@ -36,6 +41,12 @@ El plan completo por fases está en el README.
   - **Vitrina** (`BadgeShelfWidget`, mediano): los 4 mejores emblemas (Leyendas, oro, especiales, plata, bronce; los más recientes antes) en una vitrina de nogal; la app deja cada medalla en PNG. Al tocarla, `sarrio://badges`.
   - `WidgetPublisher` lo actualiza al cargar la biblioteca y los emblemas.
   - Firma: el App ID `.live` necesita el App Group `group.<bundle id>` asociado en developer.apple.com (la API de App Store Connect activa la capacidad, pero no asocia el grupo).
+- **Perfil** (`Features/Profile`):
+  - la portada es tu techo en 3D (`ProfileCover`, con las vistas del widget: `WidgetPublisher.view(ofPeak:)`); al tocarla, vuelas a esa cima en el Globo;
+  - debajo, tu foto con «Editar perfil», tu nombre y tus amigos;
+  - las cifras «Siempre · año», con barras por año o por mes (`ProfileFigures`, `/v1/me/stats`);
+  - las secciones van en bloques (`Block`, en `Core/Design/Shelf.swift`): Emblemas en vitrina, y Salidas y Mis rutas en filas de una línea;
+  - los ajustes, en el engranaje.
 - **Polar al momento:** el webhook de Polar (`POST /v1/providers/polar/webhook`, evento EXERCISE) apunta el entreno en `polar_pending` y despierta la app con una push silenciosa; la app lo sube (cumbres detectadas en el iPhone) y avisa con una notificación local (`OutingNotifier`, texto en `SarrioKit.OutingNotice`). El cron del Worker (`wrangler.toml`, cada 2 min) crea y reactiva el webhook solo (`services/polarWebhook.ts`, clave cifrada en `app_settings`) y, si la app no lo ha subido en 5 min (cerrada del todo), manda una push normal.
 - **Mapas 3D de montaña** (vuelo, vídeo y mapas de cumbre):
   - el mapa base sale de `MapLook` (Ajustes del mapa: Satélite por defecto, Topográfico o Relieve; curvas de nivel y senderos, apagadas por defecto) y se decora con `MapDecor` (`Core/Map/MapLook.swift`);

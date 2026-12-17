@@ -27,6 +27,13 @@ struct DesignResult: Sendable {
     var nearbyPeaks: [RouteSuggestions.NearbyPeak]
 }
 
+/// Una ruta sugerida hasta el destino, con su análisis (tiempo, desnivel, dificultad y rutas señalizadas).
+struct ApproachOption: Sendable, Identifiable {
+    var approach: RouteSuggestions.Approach
+    var analysis: RouteAnalysis
+    var id: String { approach.id }
+}
+
 /// Descarga la zona (senderos y relieve), monta la red y calcula los diseños fuera del hilo
 /// principal. Guarda las etapas ya trazadas: editar un punto solo recalcula lo que toca.
 actor DesignerEngine {
@@ -102,6 +109,21 @@ actor DesignerEngine {
         let chosen = Set(design.waypoints.compactMap(\.peakId))
         let nearby = RouteSuggestions.nearbyPeaks(peaks, route: route, excluding: chosen)
         return DesignResult(route: route, analysis: analysis, alternatives: alternatives, nearbyPeaks: nearby)
+    }
+
+    /// Hasta tres rutas al destino desde las salidas de la zona, distintas entre sí.
+    func approaches(to destination: RouteDesign.Waypoint, profile: RouteProfile) -> [ApproachOption] {
+        guard var designer else { return [] }
+        let found = RouteSuggestions.approaches(to: destination, places: data.places, designer: &designer, profile: profile)
+        self.designer = designer
+        let terrain = self.terrain
+        let places = data.places
+        return found.map { approach in
+            let analysis = RouteAnalysis(route: approach.route, waypoints: approach.design.waypoints, places: places) {
+                terrain.elevation(lat: $0, lon: $1)
+            }
+            return ApproachOption(approach: approach, analysis: analysis)
+        }
     }
 
     /// Las mejores salidas hacia un punto (la primera cima).

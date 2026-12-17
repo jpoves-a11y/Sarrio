@@ -15,6 +15,17 @@ final class RouteDesignerModel {
         case failed(String)
     }
 
+    /// El paso en que está: elegir adónde, ver las rutas que llegan, elegir la salida a mano o editar.
+    enum Stage: Equatable {
+        case destination
+        case suggestions
+        case manual(ManualStep)
+        case editing
+    }
+
+    /// Lo que pone el próximo toque en el mapa al elegir a mano: la salida o dónde acabar (solo ida).
+    enum ManualStep: Equatable { case start, end }
+
     enum ColorMode: String, CaseIterable, Identifiable {
         case slope, surface, kind
         var id: String { rawValue }
@@ -27,6 +38,20 @@ final class RouteDesignerModel {
         }
     }
 
+    private(set) var stage: Stage = .destination {
+        // Las rutas sugeridas solo se ven en su paso
+        didSet { if oldValue != stage { approachVersion += 1 } }
+    }
+    /// Adónde se quiere ir: la cima o el punto elegido al empezar.
+    private(set) var destination: RouteDesign.Waypoint?
+    /// Las rutas sugeridas hasta el destino.
+    private(set) var approaches: [ApproachOption] = []
+    /// Dónde va la etiqueta con el tiempo de cada una.
+    private(set) var approachLabels: [GeoPoint] = []
+    private(set) var findingApproaches = false
+    /// Sube al cambiar las rutas sugeridas o la elegida (para redibujarlas).
+    private(set) var approachVersion = 0
+    var selectedApproach = 0 { didSet { approachVersion += 1 } }
     private(set) var design = RouteDesign()
     private(set) var result: DesignResult?
     /// Para el perfil de elevación.
@@ -81,8 +106,11 @@ final class RouteDesignerModel {
                 ending: editing.stats?.ending.flatMap(RouteDesign.Ending.init(rawValue:)) ?? .otherWay,
                 profile: editing.stats?.profile ?? RouteProfile()
             )
+            stage = .editing
         } else if let peak {
-            design.waypoints = [Self.summit(peak.lat, peak.lon, name: peak.displayName, id: peak.id, ele: peak.ele)]
+            // Con la cima ya elegida, directos a las rutas que llegan
+            destination = Self.summit(peak.lat, peak.lon, name: peak.displayName, id: peak.id, ele: peak.ele)
+            stage = .suggestions
         }
         savedDesign = design
     }
@@ -137,6 +165,11 @@ final class RouteDesignerModel {
 
     func start() async {
         await loadPeaks(around: GeoPoint(lat: center.latitude, lon: center.longitude))
+        if stage == .suggestions, let destination {
+            fitToken += 1
+            await findApproaches(to: destination)
+            return
+        }
         await ensureArea(for: design.waypoints.map(\.point).isEmpty ? [GeoPoint(lat: center.latitude, lon: center.longitude)] : design.waypoints.map(\.point))
         await recompute()
         fitToken += 1
@@ -148,7 +181,7 @@ final class RouteDesignerModel {
         guard zoom >= 10.5 else { return }
         lastCameraPoint = point
         await loadPeaks(around: point)
-        if design.waypoints.isEmpty, !isLoading { await ensureArea(for: [point]) }
+        if stage == .destination, !isLoading { await ensureArea(for: [point]) }
     }
 
     /// Los picos de la zona para el mapa (los más altos, para no llenarlo).
@@ -163,40 +196,63 @@ final class RouteDesignerModel {
         ]
         let peaks = (try? await peakPackStore.candidates(for: corners)) ?? []
         // Sin perder las elegidas aunque no estén entre las más altas
-        let chosen = Set(design.waypoints.compactMap(\.peakId))
+        let chosen = Set(design.waypoints.compactMap(\.peakId) + [destination?.peakId].compactMap { $0 })
         let top = peaks.sorted { ($0.ele ?? 0) > ($1.ele ?? 0) }.prefix(60)
         mapPeaks = Array(top) + peaks.filter { chosen.contains($0.id) && !top.contains($0) }
     }
 
     // MARK: - Editar
 
-    /// Toca el mapa: la salida si aún no hay, o un punto nuevo al final.
+    /// Toca el mapa. Al empezar, el destino; eligiendo a mano, la salida o el final; editando, la
+    /// salida si aún no hay o un punto nuevo al final.
     func tapMap(_ coordinate: CLLocationCoordinate2D) {
         let point = GeoPoint(lat: coordinate.latitude, lon: coordinate.longitude)
-        if !hasStart {
-            setStart(point, name: nil, kind: .start)
-        } else {
-            apply { $0.waypoints.append(RouteDesign.Waypoint(point: point, kind: .via)) }
+        switch stage {
+        case .destination:
+            chooseDestination(RouteDesign.Waypoint(point: point, kind: .via))
+        case .suggestions:
+            break
+        case let .manual(step):
+            placeManually(RouteDesign.Waypoint(point: point, kind: step == .start ? .start : .via), step: step)
+        case .editing:
+            if !hasStart {
+                setStart(point, name: nil, kind: .start)
+            } else {
+                apply { $0.waypoints.append(RouteDesign.Waypoint(point: point, kind: .via)) }
+            }
         }
     }
 
     /// Toca la ruta: un punto nuevo en medio, en la etapa que toca.
     func tapRoute(_ coordinate: CLLocationCoordinate2D) {
-        guard let route else { return tapMap(coordinate) }
+        guard stage == .editing, let route else { return tapMap(coordinate) }
         let point = GeoPoint(lat: coordinate.latitude, lon: coordinate.longitude)
         let insertAt = insertionIndex(for: point, in: route)
         apply { $0.waypoints.insert(RouteDesign.Waypoint(point: point, kind: .via), at: insertAt) }
     }
 
-    /// Toca una cima: la añade donde menos alarga la ruta, o la quita si ya estaba.
+    /// Toca una cima. Al empezar, es el destino; eligiendo a mano el final, se acaba en ella; editando,
+    /// la añade donde menos alarga la ruta, o la quita si ya estaba.
     func tapPeak(_ peak: Peak) {
+        let summit = Self.summit(peak.lat, peak.lon, name: peak.nameEs ?? peak.name, id: peak.id, ele: peak.ele)
+        switch stage {
+        case .destination, .suggestions:
+            // La misma cima otra vez: nada que buscar
+            guard destination?.peakId != peak.id else { return }
+            return chooseDestination(summit)
+        case .manual(.end):
+            return placeManually(summit, step: .end)
+        case .manual(.start):
+            return
+        case .editing:
+            break
+        }
         if let index = design.waypoints.firstIndex(where: { $0.peakId == peak.id }) {
             apply { $0.waypoints.remove(at: index) }
             return
         }
-        let waypoint = Self.summit(peak.lat, peak.lon, name: peak.nameEs ?? peak.name, id: peak.id, ele: peak.ele)
-        let at = bestInsertion(for: waypoint.point)
-        apply { $0.waypoints.insert(waypoint, at: at) }
+        let at = bestInsertion(for: summit.point)
+        apply { $0.waypoints.insert(summit, at: at) }
     }
 
     func setStart(_ point: GeoPoint, name: String?, kind: RouteDesign.Waypoint.Kind) {
@@ -214,6 +270,25 @@ final class RouteDesignerModel {
         setStart(start.place.point, name: start.place.title, kind: start.place.kind == .parking ? .parking : .start)
     }
 
+    /// Toca un sitio del mapa (aparcamiento, fuente, refugio…).
+    func tapPlace(_ place: TrailPlace) {
+        switch stage {
+        case .destination:
+            // Un refugio, una fuente o un mirador pueden ser el destino; un aparcamiento, no
+            guard !place.kind.isStart else { return }
+            chooseDestination(RouteDesign.Waypoint(point: place.point, kind: .via, name: place.title))
+        case .suggestions:
+            // Una salida del mapa que no está entre las sugeridas: elegirla a mano
+            guard place.kind.isStart else { return }
+            chooseStartMyself()
+            placeManually(Self.startWaypoint(place), step: .start)
+        case let .manual(step):
+            placeManually(step == .start ? Self.startWaypoint(place) : RouteDesign.Waypoint(point: place.point, kind: .via, name: place.title), step: step)
+        case .editing:
+            selectedPlace = place
+        }
+    }
+
     func usePlace(_ place: TrailPlace) {
         selectedPlace = nil
         if place.kind.isStart {
@@ -226,7 +301,7 @@ final class RouteDesignerModel {
     }
 
     func move(_ id: UUID, to coordinate: CLLocationCoordinate2D) {
-        guard let index = design.waypoints.firstIndex(where: { $0.id == id }) else { return }
+        guard stage == .editing, let index = design.waypoints.firstIndex(where: { $0.id == id }) else { return }
         apply { design in
             design.waypoints[index].point = GeoPoint(lat: coordinate.latitude, lon: coordinate.longitude)
             // Un punto movido ya no es la cima ni el aparcamiento que era
@@ -284,8 +359,136 @@ final class RouteDesignerModel {
         fitToken += 1
     }
 
+    /// Empezar de nuevo: otra vez a elegir adónde.
     func clear() {
-        apply { $0.waypoints.removeAll() }
+        changeDestination()
+    }
+
+    // MARK: - Antes de editar: adónde, las rutas que llegan y la salida a mano
+
+    /// Elige adónde ir y busca las rutas que llegan.
+    func chooseDestination(_ waypoint: RouteDesign.Waypoint) {
+        destination = waypoint
+        stage = .suggestions
+        selectedPlace = nil
+        setDesign(RouteDesign(profile: design.profile))
+        fitToken += 1
+        Task { await findApproaches(to: waypoint) }
+    }
+
+    /// Vuelve a elegir adónde ir.
+    func changeDestination() {
+        destination = nil
+        approaches = []
+        approachLabels = []
+        findingApproaches = false
+        approachVersion += 1
+        selectedPlace = nil
+        stage = .destination
+        setDesign(RouteDesign(profile: design.profile))
+    }
+
+    private func findApproaches(to target: RouteDesign.Waypoint) async {
+        findingApproaches = true
+        approaches = []
+        approachLabels = []
+        approachVersion += 1
+        await ensureArea(for: [target.point])
+        guard destination == target else { return }
+        let found = await engine.approaches(to: target, profile: design.profile)
+        guard destination == target else { return }
+        approaches = found
+        approachLabels = RouteSuggestions.labelPoints(for: found.map(\.approach.outbound), avoid: [target.point])
+        selectedApproach = 0
+        findingApproaches = false
+        approachVersion += 1
+        if stage == .suggestions, !found.isEmpty { fitToken += 1 }
+    }
+
+    /// Una ruta sugerida, al editor: su salida, el destino y vuelta por el mismo camino.
+    func useApproach(_ index: Int) {
+        guard approaches.indices.contains(index) else { return }
+        var next = approaches[index].approach.design
+        next.profile = design.profile
+        stage = .editing
+        setDesign(next)
+        fitToken += 1
+    }
+
+    /// En vez de una sugerida, elegir uno la salida (y dónde acabar si es solo ida).
+    func chooseStartMyself() {
+        guard let destination else { return }
+        stage = .manual(.start)
+        setDesign(RouteDesign(waypoints: [destination], ending: .sameWay, profile: design.profile))
+    }
+
+    func setManualStep(_ step: ManualStep) {
+        guard case .manual = stage else { return }
+        stage = .manual(step)
+    }
+
+    /// La salida elegida a mano.
+    var manualStart: RouteDesign.Waypoint? { hasStart ? design.waypoints.first : nil }
+
+    /// Dónde se acaba (solo ida).
+    var manualEnd: RouteDesign.Waypoint? {
+        guard design.ending == .none, design.waypoints.count >= 2, let last = design.waypoints.last,
+              last.id != destination?.id else { return nil }
+        return last
+    }
+
+    /// Lista para editar: con salida y, si es solo ida, con final.
+    var manualReady: Bool { hasStart && (design.ending != .none || manualEnd != nil) && analysis != nil }
+
+    func setManualEnding(_ ending: RouteDesign.Ending) {
+        guard case .manual = stage, let destination else { return }
+        var next = design
+        next.ending = ending
+        next.waypoints = [manualStart, destination, ending == .none ? manualEnd : nil].compactMap { $0 }
+        setDesign(next)
+        stage = .manual(ending == .none && hasStart && manualEnd == nil ? .end : .start)
+    }
+
+    /// Pone la salida o el final elegidos y pasa a lo siguiente que falte.
+    private func placeManually(_ waypoint: RouteDesign.Waypoint, step: ManualStep) {
+        guard let destination else { return }
+        var start = manualStart, end = manualEnd
+        if step == .start { start = waypoint } else { end = waypoint }
+        var next = design
+        next.waypoints = [start, destination, design.ending == .none ? end : nil].compactMap { $0 }
+        setDesign(next)
+        if step == .start, design.ending == .none, end == nil { stage = .manual(.end) }
+    }
+
+    /// Con la salida (y el final) elegidos: al editor.
+    func finishManual() {
+        guard case .manual = stage, hasStart else { return }
+        stage = .editing
+        fitToken += 1
+    }
+
+    /// Un paso atrás: de la salida a mano a las sugeridas; de las sugeridas, a elegir adónde.
+    func back() {
+        switch stage {
+        case .manual:
+            stage = .suggestions
+            setDesign(RouteDesign(profile: design.profile))
+            approachVersion += 1
+            fitToken += 1
+        case .suggestions:
+            changeDestination()
+        case .destination, .editing:
+            break
+        }
+    }
+
+    /// Cambia el diseño sin pasar por deshacer (los pasos antes de editar).
+    private func setDesign(_ next: RouteDesign) {
+        guard next != design else { return }
+        design = next
+        undoStack.removeAll()
+        redoStack.removeAll()
+        afterChange()
     }
 
     func undo() {
@@ -426,7 +629,9 @@ final class RouteDesignerModel {
 
     func retry() {
         status = .idle
-        if design.waypoints.isEmpty {
+        if stage == .suggestions, let destination {
+            Task { await findApproaches(to: destination) }
+        } else if design.waypoints.isEmpty {
             // Aún sin ruta: la zona que se estaba mirando
             let point = lastCameraPoint ?? GeoPoint(lat: center.latitude, lon: center.longitude)
             Task { await ensureArea(for: [point]) }
@@ -457,6 +662,10 @@ final class RouteDesignerModel {
     }
 
     // MARK: - Ayudas
+
+    private static func startWaypoint(_ place: TrailPlace) -> RouteDesign.Waypoint {
+        RouteDesign.Waypoint(point: place.point, kind: place.kind == .parking ? .parking : .start, name: place.title)
+    }
 
     private static func summit(_ lat: Double, _ lon: Double, name: String, id: Int64, ele: Double?) -> RouteDesign.Waypoint {
         RouteDesign.Waypoint(point: GeoPoint(lat: lat, lon: lon), kind: .summit, name: name, peakId: id, ele: ele)

@@ -9,6 +9,8 @@ import UIKit
 /// - la ruta, coloreada por pendiente, superficie o tipo de camino (sin camino: discontinua);
 /// - los puntos de paso numerados, que se arrastran;
 /// - las banderas de las cimas, los aparcamientos («P») y los sitios útiles junto a la ruta.
+/// - antes de editar, el destino y las rutas sugeridas: la elegida opaca, las demás transparentes,
+///   cada una con su tiempo; se eligen tocando la línea o la etiqueta.
 /// Tocar el mapa añade un punto; tocar la ruta mete uno en medio.
 struct DesignerMapView: UIViewRepresentable {
     var center: CLLocationCoordinate2D
@@ -24,11 +26,25 @@ struct DesignerMapView: UIViewRepresentable {
     var resultVersion: Int
     var scrubPoint: GeoPoint?
     var fitToken: Int
+    /// Adónde se va (antes de editar no está entre los puntos).
+    var destination: RouteDesign.Waypoint?
+    /// La ida de cada ruta sugerida, dónde va su etiqueta y su tiempo.
+    var approachLines: [[GeoPoint]]
+    var approachLabels: [GeoPoint]
+    var approachTimes: [String]
+    var selectedApproach: Int
+    var approachVersion: Int
+    /// Los puntos se pueden arrastrar (solo editando).
+    var editable: Bool
+    var ending: RouteDesign.Ending
+    /// Lo que tapa la hoja por abajo, para encuadrar.
+    var fitBottom: CGFloat
     var onTapMap: (CLLocationCoordinate2D) -> Void
     var onTapRoute: (CLLocationCoordinate2D) -> Void
     var onTapPeak: (Peak) -> Void
     var onTapPlace: (TrailPlace) -> Void
     var onMoveWaypoint: (UUID, CLLocationCoordinate2D) -> Void
+    var onTapApproach: (Int) -> Void
     /// El centro y el zoom del mapa al pararse.
     var onIdle: (CLLocationCoordinate2D, Double) -> Void
 
@@ -60,7 +76,10 @@ struct DesignerMapView: UIViewRepresentable {
         private var drawnResult = -1
         private var drawnMarkers = ""
         private var drawnFit = -1
+        private var drawnApproaches = -1
         private var markers: [ViewAnnotation] = []
+        private var approachMarkers: [ViewAnnotation] = []
+        private var approachOfView: [ObjectIdentifier: Int] = [:]
         private var scrubAnnotation: ViewAnnotation?
         private var peakOfView: [ObjectIdentifier: Peak] = [:]
         private var placeOfView: [ObjectIdentifier: TrailPlace] = [:]
@@ -74,6 +93,12 @@ struct DesignerMapView: UIViewRepresentable {
             static let gradient = "designer-route-gradient"
             static let pieces = "designer-route-pieces-line"
             static let missingLine = "designer-missing-line"
+            static let approachesAlt = "designer-approaches-alt"
+            static let approachesSel = "designer-approaches-sel"
+            static let approachAltCasing = "designer-approaches-alt-casing"
+            static let approachAlt = "designer-approaches-alt-line"
+            static let approachSelCasing = "designer-approaches-sel-casing"
+            static let approachSel = "designer-approaches-sel-line"
             static func trail(_ layer: TrailOverlay.Layer) -> String { "designer-trails-\(layer.rawValue)" }
         }
 
@@ -87,6 +112,7 @@ struct DesignerMapView: UIViewRepresentable {
                     self.styleReady = true
                     self.drawnOverlay = -1
                     self.drawnResult = -1
+                    self.drawnApproaches = -1
                     self.update(previous: nil)
                 }
             }
@@ -108,8 +134,9 @@ struct DesignerMapView: UIViewRepresentable {
                 if drawnOverlay != parent.overlayVersion { drawOverlay() }
                 setTrailsVisible(parent.showTrails)
                 if drawnResult != parent.resultVersion { drawRoute() }
+                if drawnApproaches != parent.approachVersion { drawApproaches(on: mapView) }
             }
-            let markersKey = "\(parent.waypoints.map { "\($0.id)\($0.lat),\($0.lon)\($0.kind)" })|\(parent.peaks.map(\.id))|\(parent.overlayVersion)|\(parent.resultVersion)"
+            let markersKey = "\(parent.waypoints.map { "\($0.id)\($0.lat),\($0.lon)\($0.kind)" })|\(parent.peaks.map(\.id))|\(parent.overlayVersion)|\(parent.resultVersion)|\(parent.destination?.id.uuidString ?? "")|\(parent.editable)|\(parent.ending)"
             if markersKey != drawnMarkers {
                 drawnMarkers = markersKey
                 drawMarkers(on: mapView)
@@ -127,6 +154,22 @@ struct DesignerMapView: UIViewRepresentable {
             guard let parent, let mapView else { return }
             // Una bandera, un sitio o un punto atienden su propio toque
             if let hit = mapView.hitTest(point, with: nil), isMarker(hit) { return }
+            // Una ruta sugerida (la más cercana a menos de 22 pt): elegirla
+            if !parent.approachLines.isEmpty {
+                var best: (index: Int, distance: CGFloat)?
+                for (i, line) in parent.approachLines.enumerated() {
+                    let screen = line.map { mapView.mapboxMap.point(for: CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)) }
+                    for (a, b) in zip(screen, screen.dropFirst()) {
+                        let d = Self.distance(point, a, b)
+                        if d < 22, d < (best?.distance ?? .infinity) { best = (i, d) }
+                    }
+                }
+                if let best {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    parent.onTapApproach(best.index)
+                    return
+                }
+            }
             // Cerca de la ruta (a menos de 22 pt en pantalla): un punto en medio
             if let route = parent.route, route.points.count >= 2 {
                 let screen = route.points.map { mapView.mapboxMap.point(for: CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)) }
@@ -144,7 +187,7 @@ struct DesignerMapView: UIViewRepresentable {
             var current: UIView? = view
             while let candidate = current, candidate !== mapView {
                 let id = ObjectIdentifier(candidate)
-                if peakOfView[id] != nil || placeOfView[id] != nil || waypointOfView[id] != nil { return true }
+                if peakOfView[id] != nil || placeOfView[id] != nil || waypointOfView[id] != nil || approachOfView[id] != nil { return true }
                 current = candidate.superview
             }
             return false
@@ -197,9 +240,10 @@ struct DesignerMapView: UIViewRepresentable {
                 }
                 try? map.addLayer(line)
             }
-            // La ruta, siempre por encima
+            // La ruta y las sugeridas, siempre por encima
             drawnResult = -1
             drawRoute()
+            drawnApproaches = -1
         }
 
         private func setTrailsVisible(_ visible: Bool) {
@@ -290,6 +334,71 @@ struct DesignerMapView: UIViewRepresentable {
             }
         }
 
+        // MARK: Rutas sugeridas
+
+        private func drawApproaches(on mapView: MapView) {
+            guard let parent, let map = mapView.mapboxMap else { return }
+            drawnApproaches = parent.approachVersion
+            for id in [Id.approachAltCasing, Id.approachAlt, Id.approachSelCasing, Id.approachSel] where map.layerExists(withId: id) {
+                try? map.removeLayer(withId: id)
+            }
+            for id in [Id.approachesAlt, Id.approachesSel] where map.sourceExists(withId: id) { try? map.removeSource(withId: id) }
+            for marker in approachMarkers { marker.remove() }
+            approachMarkers = []
+            approachOfView = [:]
+            let lines = parent.approachLines
+            guard !lines.isEmpty else { return }
+            let accent = UIColor(named: "AccentColor") ?? .systemOrange
+            func coordinates(_ line: [GeoPoint]) -> [CLLocationCoordinate2D] {
+                line.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+            }
+            func addLine(_ id: String, source: String, color: UIColor, width: Double) {
+                var line = LineLayer(id: id, source: source)
+                line.lineColor = .constant(StyleColor(color))
+                line.lineWidth = .constant(width)
+                line.lineCap = .constant(.round)
+                line.lineJoin = .constant(.round)
+                line.lineEmissiveStrength = .constant(1)
+                try? map.addLayer(line)
+            }
+            // Las otras, transparentes; la elegida, encima y opaca
+            let others = lines.indices.filter { $0 != parent.selectedApproach }.map { coordinates(lines[$0]) }
+            if !others.isEmpty {
+                var source = GeoJSONSource(id: Id.approachesAlt)
+                source.data = .geometry(.multiLineString(MultiLineString(others)))
+                try? map.addSource(source)
+                addLine(Id.approachAltCasing, source: Id.approachesAlt, color: UIColor.white.withAlphaComponent(0.6), width: 8)
+                addLine(Id.approachAlt, source: Id.approachesAlt, color: accent.withAlphaComponent(0.42), width: 4.6)
+            }
+            if lines.indices.contains(parent.selectedApproach) {
+                var source = GeoJSONSource(id: Id.approachesSel)
+                source.data = .geometry(.lineString(LineString(coordinates(lines[parent.selectedApproach]))))
+                try? map.addSource(source)
+                addLine(Id.approachSelCasing, source: Id.approachesSel, color: UIColor.white.withAlphaComponent(0.95), width: 9)
+                addLine(Id.approachSel, source: Id.approachesSel, color: accent, width: 5.2)
+            }
+            // El tiempo de cada una; la elegida, por encima
+            let selected = parent.selectedApproach
+            let order = parent.approachLabels.indices.filter { $0 != selected } + (parent.approachLabels.indices.contains(selected) ? [selected] : [])
+            for i in order where i < parent.approachTimes.count {
+                let point = parent.approachLabels[i]
+                let view = ApproachBubble(text: parent.approachTimes[i], selected: i == parent.selectedApproach)
+                view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(approachTapped(_:))))
+                approachOfView[ObjectIdentifier(view)] = i
+                let annotation = ViewAnnotation(coordinate: CLLocationCoordinate2D(latitude: point.lat, longitude: point.lon), view: view)
+                annotation.variableAnchors = [ViewAnnotationAnchorConfig(anchor: .bottom)]
+                annotation.allowOverlap = true
+                mapView.viewAnnotations.add(annotation)
+                approachMarkers.append(annotation)
+            }
+        }
+
+        @objc private func approachTapped(_ recognizer: UITapGestureRecognizer) {
+            guard let view = recognizer.view, let index = approachOfView[ObjectIdentifier(view)] else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
+            parent?.onTapApproach(index)
+        }
+
         private static func feature(_ coordinates: [CLLocationCoordinate2D], _ color: UIColor) -> Feature {
             var feature = Feature(geometry: .lineString(LineString(coordinates)))
             feature.properties = ["color": .string(color.hexString)]
@@ -306,7 +415,8 @@ struct DesignerMapView: UIViewRepresentable {
             placeOfView = [:]
             waypointOfView = [:]
             let accent = UIColor(named: "AccentColor") ?? .systemOrange
-            let chosen = Set(parent.waypoints.compactMap(\.peakId))
+            var chosen = Set(parent.waypoints.compactMap(\.peakId))
+            if let id = parent.destination?.peakId { chosen.insert(id) }
 
             // Cimas de la zona
             for peak in parent.peaks {
@@ -317,6 +427,14 @@ struct DesignerMapView: UIViewRepresentable {
                 flag.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(peakTapped(_:))))
                 peakOfView[ObjectIdentifier(flag)] = peak
                 add(flag.annotation(at: CLLocationCoordinate2D(latitude: peak.lat, longitude: peak.lon)), to: mapView)
+            }
+
+            // El destino, si no lo dibuja ya otra cosa (una cima de la zona o un punto de la ruta)
+            if let destination = parent.destination, !parent.waypoints.contains(where: { $0.id == destination.id }),
+               destination.peakId == nil || !parent.peaks.contains(where: { $0.id == destination.peakId }) {
+                let flag = SummitFlagView(name: destination.name ?? "Destino", elevation: destination.ele, scale: 1.15,
+                                          color: accent, planted: true)
+                add(flag.annotation(at: CLLocationCoordinate2D(latitude: destination.lat, longitude: destination.lon)), to: mapView)
             }
 
             // Aparcamientos y salidas siempre; fuentes, refugios y miradores, solo junto a la ruta
@@ -334,11 +452,15 @@ struct DesignerMapView: UIViewRepresentable {
 
             // Puntos de paso, encima de todo y arrastrables
             for (index, waypoint) in parent.waypoints.enumerated() {
-                let view = WaypointMarker(index: index, kind: waypoint.kind)
+                // Solo ida: el último punto (si no es una cima) es la meta
+                let isEnd = parent.ending == .none && index >= 2 && index == parent.waypoints.count - 1 && waypoint.kind != .summit
+                let view = WaypointMarker(index: index, kind: waypoint.kind, isEnd: isEnd)
                 let annotation = ViewAnnotation(coordinate: CLLocationCoordinate2D(latitude: waypoint.lat, longitude: waypoint.lon), view: view)
                 annotation.allowOverlap = true
-                let pan = UIPanGestureRecognizer(target: self, action: #selector(waypointDragged(_:)))
-                view.addGestureRecognizer(pan)
+                if parent.editable {
+                    let pan = UIPanGestureRecognizer(target: self, action: #selector(waypointDragged(_:)))
+                    view.addGestureRecognizer(pan)
+                }
                 waypointOfView[ObjectIdentifier(view)] = (waypoint.id, annotation)
                 add(annotation, to: mapView)
             }
@@ -408,15 +530,20 @@ struct DesignerMapView: UIViewRepresentable {
 
         private func fit() {
             guard let parent, let mapView else { return }
-            let coordinates: [CLLocationCoordinate2D]
+            var coordinates: [CLLocationCoordinate2D]
             if parent.track.count >= 2 {
                 coordinates = parent.track.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+            } else if !parent.approachLines.isEmpty {
+                coordinates = parent.approachLines.flatMap { $0 }.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
             } else {
                 coordinates = parent.waypoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                if coordinates.isEmpty, let destination = parent.destination {
+                    coordinates = [CLLocationCoordinate2D(latitude: destination.lat, longitude: destination.lon)]
+                }
             }
             if coordinates.count >= 2, let camera = try? mapView.mapboxMap.camera(
                 for: coordinates, camera: CameraOptions(bearing: 0, pitch: 45),
-                coordinatesPadding: UIEdgeInsets(top: 110, left: 40, bottom: 260, right: 40), maxZoom: 15, offset: nil
+                coordinatesPadding: UIEdgeInsets(top: 110, left: 40, bottom: parent.fitBottom, right: 40), maxZoom: 15, offset: nil
             ) {
                 mapView.camera.ease(to: camera, duration: 1.0)
             } else if let only = coordinates.first {
@@ -428,11 +555,11 @@ struct DesignerMapView: UIViewRepresentable {
 
 /// Un punto de paso: la salida con un monigote, el resto numerados (las cimas en el color de acento).
 private final class WaypointMarker: UIView {
-    init(index: Int, kind: RouteDesign.Waypoint.Kind) {
+    init(index: Int, kind: RouteDesign.Waypoint.Kind, isEnd: Bool = false) {
         super.init(frame: CGRect(x: 0, y: 0, width: 30, height: 30))
         let accent = UIColor(named: "AccentColor") ?? .systemOrange
         let isStart = index == 0 && (kind == .start || kind == .parking)
-        backgroundColor = isStart ? UIColor(white: 0.1, alpha: 1) : kind == .summit ? accent : .white
+        backgroundColor = isStart || isEnd ? UIColor(white: 0.1, alpha: 1) : kind == .summit ? accent : .white
         layer.cornerRadius = 8
         layer.borderColor = UIColor.white.cgColor
         layer.borderWidth = 2.5
@@ -440,8 +567,8 @@ private final class WaypointMarker: UIView {
         layer.shadowOpacity = 0.3
         layer.shadowRadius = 4
         layer.shadowOffset = CGSize(width: 0, height: 2)
-        if isStart {
-            let icon = UIImageView(image: UIImage(systemName: kind == .parking ? "p.square" : "figure.hiking"))
+        if isStart || isEnd {
+            let icon = UIImageView(image: UIImage(systemName: isEnd ? "flag.checkered" : kind == .parking ? "p.square" : "figure.hiking"))
             icon.tintColor = .white
             icon.frame = bounds.insetBy(dx: 7, dy: 7)
             icon.contentMode = .scaleAspectFit
@@ -455,7 +582,43 @@ private final class WaypointMarker: UIView {
             addSubview(label)
         }
         isUserInteractionEnabled = true
-        accessibilityLabel = isStart ? "Salida" : "Punto \(index)"
+        accessibilityLabel = isStart ? "Salida" : isEnd ? "Final" : "Punto \(index)"
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+/// La etiqueta de una ruta sugerida: su tiempo en un globo con pico hacia la línea. La elegida, en el
+/// color de acento.
+private final class ApproachBubble: UIView {
+    init(text: String, selected: Bool) {
+        let accent = UIColor(named: "AccentColor") ?? .systemOrange
+        let label = UILabel()
+        label.text = text
+        label.font = UIFont.sarrio(13.5, .semibold)
+        label.textColor = selected ? .white : UIColor(white: 0.08, alpha: 1)
+        label.sizeToFit()
+        let width = ceil(label.bounds.width) + 18, body: CGFloat = 26, tip: CGFloat = 6
+        super.init(frame: CGRect(x: 0, y: 0, width: width, height: body + tip))
+        let shape = CAShapeLayer()
+        let path = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: width, height: body), cornerRadius: 6)
+        path.move(to: CGPoint(x: width / 2 - 6, y: body - 0.5))
+        path.addLine(to: CGPoint(x: width / 2, y: body + tip))
+        path.addLine(to: CGPoint(x: width / 2 + 6, y: body - 0.5))
+        path.close()
+        shape.path = path.cgPath
+        shape.fillColor = (selected ? accent : .white).cgColor
+        layer.addSublayer(shape)
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.22
+        layer.shadowRadius = 3
+        layer.shadowOffset = CGSize(width: 0, height: 2)
+        label.frame = CGRect(x: 0, y: 0, width: width, height: body)
+        label.textAlignment = .center
+        addSubview(label)
+        isUserInteractionEnabled = true
+        accessibilityLabel = "Ruta de \(text)"
+        accessibilityTraits = selected ? [.button, .selected] : .button
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

@@ -181,6 +181,77 @@ private func design(_ points: [GeoPoint], ending: RouteDesign.Ending = .sameWay,
         #expect(starts[1].distance > 3_500)
     }
 
+    /// La cima en (0, 0) con caminos desde el norte (3 km), el este (2,5 km) y el sur (3,5 km, pista), y un
+    /// ramal que sale de un aparcamiento al noreste y se junta con el del norte a 1,8 km de la cima.
+    private func approachData() -> (TrailData, [TrailPlace]) {
+        let north = way(1, firstNode: 100, [(3_000, 0), (0, 0)], tags: ["highway": "path"])
+        var east = way(2, firstNode: 200, [(0, 2_500), (0, 0)], tags: ["highway": "path"])
+        var south = way(3, firstNode: 300, [(-3_500, 0), (0, 0)], tags: ["highway": "track"])
+        var spur = way(4, firstNode: 400, [(1_800, 900), (1_800, 0)], tags: ["highway": "path"])
+        let summitNode = north.nodeIds[north.nodeIds.count - 1]
+        east.nodeIds[east.nodeIds.count - 1] = summitNode
+        south.nodeIds[south.nodeIds.count - 1] = summitNode
+        // El nodo del camino del norte a 1,8 km de la cima (uno cada 100 m desde 3 km)
+        spur.nodeIds[spur.nodeIds.count - 1] = north.nodeIds[12]
+        let places = [
+            TrailPlace(id: "north", kind: .parking, point: at(3_000, 0), name: "Norte", tags: [:]),
+            TrailPlace(id: "east", kind: .parking, point: at(0, 2_500), name: "Este", tags: [:]),
+            TrailPlace(id: "east-bis", kind: .parking, point: at(60, 2_500), name: "Este 2", tags: [:]),
+            TrailPlace(id: "south", kind: .trailhead, point: at(-3_500, 0), name: "Pista del sur", tags: [:]),
+            TrailPlace(id: "spur", kind: .parking, point: at(1_800, 900), name: "Collado", tags: [:]),
+            TrailPlace(id: "water", kind: .water, point: at(1_000, 0), name: nil, tags: [:]),
+        ]
+        return (TrailData(ways: [north, east, south, spur]), places)
+    }
+
+    @Test func suggestsVariedApproachesToADestination() {
+        let (data, places) = approachData()
+        var designer = RouteDesigner(network: TrailNetwork(data: data, elevation: { _, _ in 1_000 }))
+        let summit = RouteDesign.Waypoint(point: at(0, 0), kind: .summit, name: "Tuca", peakId: 7, ele: 1_000)
+        let found = RouteSuggestions.approaches(to: summit, places: places, designer: &designer, profile: RouteProfile())
+        // El este, el más rápido; el segundo del este, demasiado cerca; el collado; el norte comparte
+        // con el collado más de la mitad de su ida; la pista del sur
+        #expect(found.map(\.place.id) == ["east", "spur", "south"])
+        for approach in found {
+            #expect(approach.design.waypoints.count == 2)
+            #expect(approach.design.waypoints[1].peakId == 7)
+            #expect(approach.design.ending == .sameWay)
+            #expect(approach.route.issues.isEmpty)
+            #expect(approach.route.points.first == approach.route.points.last)
+        }
+        #expect(found[0].design.waypoints[0].kind == .parking)
+        #expect(found[0].design.waypoints[0].name == "Aparcamiento Este")
+        #expect(found[2].design.waypoints[0].kind == .start)
+        #expect(abs(found[0].route.distance - 5_000) < 30)
+        // Solo una
+        let one = RouteSuggestions.approaches(to: summit, places: places, designer: &designer, profile: RouteProfile(), limit: 1)
+        #expect(one.map(\.place.id) == ["east"])
+        // Sin salidas en la zona, ninguna
+        #expect(RouteSuggestions.approaches(to: summit, places: [], designer: &designer, profile: RouteProfile()).isEmpty)
+    }
+
+    @Test func measuresSharedStretches() {
+        let line = [at(0, 0), at(1_000, 0)]
+        #expect(RouteSuggestions.shared(line, with: line) == 1)
+        #expect(RouteSuggestions.shared(line, with: [at(0, 500), at(1_000, 500)]) == 0)
+        let half = RouteSuggestions.shared(line, with: [at(500, 0), at(1_000, 0)])
+        #expect(half > 0.45 && half < 0.56)
+    }
+
+    @Test func placesLabelsAwayFromTheDestinationAndEachOther() {
+        let summit = at(0, 0)
+        let lines = [[at(0, 2_000), summit], [at(2_000, 0), summit]]
+        let labels = RouteSuggestions.labelPoints(for: lines, avoid: [summit])
+        #expect(labels.count == 2)
+        for (label, line) in zip(labels, lines) {
+            let start = line[0]
+            let fromStart = Geo.distance(start.lat, start.lon, label.lat, label.lon)
+            // En el tramo central, del lado de la salida
+            #expect(fromStart >= 480 && fromStart <= 1_020)
+        }
+        #expect(RouteSuggestions.labelPoints(for: [[]], avoid: [summit]) == [summit])
+    }
+
     @Test func suggestsPeaksNextToTheRoute() {
         var designer = RouteDesigner(network: TrailNetwork(data: summitData(), elevation: rising))
         let plan = design([at(0), at(2_000)], ending: .sameWay)
