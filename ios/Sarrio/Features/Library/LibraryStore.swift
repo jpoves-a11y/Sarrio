@@ -241,8 +241,11 @@ final class LibraryStore {
         for archive in pending where SharedInbox.isArchive(archive) {
             if await importStravaExport(at: archive) { SharedInbox.remove(archive) }
         }
-        let files = pending.filter { !SharedInbox.isArchive($0) }
+        var files = pending.filter { !SharedInbox.isArchive($0) }
         if files.count > 1 {
+            // Las que son claramente rutas para hacer van a Por hacer
+            files = await savingPlannedRoutes(files) { SharedInbox.remove($0) }
+            guard !files.isEmpty else { return }
             // Varios a la vez: con la tarjeta de progreso. Los que no se pueden leer se descartan
             // (y se informa); sin conexión se quedan en la bandeja para la próxima vez
             if let result = await importBatch(files, fromInbox: true) {
@@ -251,10 +254,10 @@ final class LibraryStore {
             }
             return
         }
-        // Uno solo: se pregunta si es una salida hecha o una ruta por hacer
+        // Uno solo: a su sitio si el archivo lo deja claro; si no, se pregunta
         guard let file = files.first else { return }
         if let data = try? Data(contentsOf: file) {
-            ask(data: data, name: SharedInbox.originalName(of: file), fileExtension: file.pathExtension)
+            await place(data: data, name: SharedInbox.originalName(of: file), fileExtension: file.pathExtension, requested: nil)
         }
         SharedInbox.remove(file)
     }
@@ -268,19 +271,26 @@ final class LibraryStore {
             await importFile(at: files[0], as: .done)
         } else if files.count > 1 {
             // Las que son claramente rutas para hacer (de Wikiloc, sin horas…) van a Por hacer, no a tus salidas
-            var outings: [URL] = []
-            for url in files {
-                if let route = plannedRoute(at: url) {
-                    await plannedRoutes.save(data: route.data, name: route.name, fileExtension: url.pathExtension)
-                } else {
-                    outings.append(url)
-                }
-            }
-            plannedRoutes.justSaved = nil
+            let outings = await savingPlannedRoutes(files)
             if !outings.isEmpty, let result = await importBatch(outings, fromInbox: false), !result.failures.isEmpty {
                 errorMessage = "No se han podido leer:\n" + result.failures.joined(separator: "\n")
             }
         }
+    }
+
+    /// Guarda en Por hacer las que son claramente rutas para hacer y devuelve el resto.
+    private func savingPlannedRoutes(_ files: [URL], saved: (URL) -> Void = { _ in }) async -> [URL] {
+        var outings: [URL] = []
+        for url in files {
+            if let route = plannedRoute(at: url) {
+                await plannedRoutes.save(data: route.data, name: route.name, fileExtension: url.pathExtension)
+                saved(url)
+            } else {
+                outings.append(url)
+            }
+        }
+        plannedRoutes.justSaved = nil
+        return outings
     }
 
     /// El archivo, si es claramente una ruta para hacer.
