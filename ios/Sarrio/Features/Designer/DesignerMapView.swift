@@ -77,6 +77,10 @@ struct DesignerMapView: UIViewRepresentable {
         private var drawnMarkers = ""
         private var drawnFit = -1
         private var drawnApproaches = -1
+        private var drawnPeaks = ""
+        private var peakById: [Int64: Peak] = [:]
+        /// Fuentes, refugios y miradores junto a la ruta (se rehacen solo al cambiar la ruta).
+        private var nearRoute: (version: Int, ids: Set<String>) = (-1, [])
         private var markers: [ViewAnnotation] = []
         private var approachMarkers: [ViewAnnotation] = []
         private var approachOfView: [ObjectIdentifier: Int] = [:]
@@ -99,6 +103,11 @@ struct DesignerMapView: UIViewRepresentable {
             static let approachAlt = "designer-approaches-alt-line"
             static let approachSelCasing = "designer-approaches-sel-casing"
             static let approachSel = "designer-approaches-sel-line"
+            static let peaks = "designer-peaks"
+            static let peaksZone = "designer-peaks-zone"
+            static let peaksChosen = "designer-peaks-chosen"
+            static let flagWhite = "designer-flag-white"
+            static let flagAccent = "designer-flag-accent"
             static func trail(_ layer: TrailOverlay.Layer) -> String { "designer-trails-\(layer.rawValue)" }
         }
 
@@ -113,6 +122,7 @@ struct DesignerMapView: UIViewRepresentable {
                     self.drawnOverlay = -1
                     self.drawnResult = -1
                     self.drawnApproaches = -1
+                    self.drawnPeaks = ""
                     self.update(previous: nil)
                 }
             }
@@ -135,8 +145,16 @@ struct DesignerMapView: UIViewRepresentable {
                 setTrailsVisible(parent.showTrails)
                 if drawnResult != parent.resultVersion { drawRoute() }
                 if drawnApproaches != parent.approachVersion { drawApproaches(on: mapView) }
+                drawPeaks()
             }
-            let markersKey = "\(parent.waypoints.map { "\($0.id)\($0.lat),\($0.lon)\($0.kind)" })|\(parent.peaks.map(\.id))|\(parent.overlayVersion)|\(parent.resultVersion)|\(parent.destination?.id.uuidString ?? "")|\(parent.editable)|\(parent.ending)"
+            if nearRoute.version != parent.resultVersion {
+                let ids = parent.route == nil ? [] : (parent.overlay?.places ?? []).filter { place in
+                    !place.kind.isStart && parent.track.contains { Geo.distance($0.latitude, $0.longitude, place.point.lat, place.point.lon) < 300 }
+                }.map(\.id)
+                nearRoute = (parent.resultVersion, Set(ids))
+            }
+            // Sin la ruta en la clave: al recalcularla no se rehacen las vistas (solo si cambian los sitios junto a ella)
+            let markersKey = "\(parent.waypoints.map { "\($0.id)\($0.lat),\($0.lon)\($0.kind)" })|\(parent.peaks.map(\.id))|\(parent.overlayVersion)|\(nearRoute.ids.sorted())|\(parent.destination?.id.uuidString ?? "")|\(parent.editable)|\(parent.ending)"
             if markersKey != drawnMarkers {
                 drawnMarkers = markersKey
                 drawMarkers(on: mapView)
@@ -151,9 +169,29 @@ struct DesignerMapView: UIViewRepresentable {
         // MARK: Toques
 
         private func tapped(at point: CGPoint, coordinate: CLLocationCoordinate2D) {
-            guard let parent, let mapView else { return }
-            // Una bandera, un sitio o un punto atienden su propio toque
+            guard let mapView else { return }
+            // Un sitio o un punto atienden su propio toque
             if let hit = mapView.hitTest(point, with: nil), isMarker(hit) { return }
+            // Una bandera (capa de Mapbox): la más cercana en un cuadro de 44 pt
+            let box = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
+            let options = RenderedQueryOptions(layerIds: [Id.peaksChosen, Id.peaksZone], filter: nil)
+            mapView.mapboxMap.queryRenderedFeatures(with: box, options: options) { [weak self] result in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if case let .success(features) = result,
+                       let value = features.first?.queriedFeature.feature.properties?["peakId"] ?? nil,
+                       case let .number(id) = value, let peak = self.peakById[Int64(id)] {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        self.parent?.onTapPeak(peak)
+                        return
+                    }
+                    self.tappedMap(at: point, coordinate: coordinate)
+                }
+            }
+        }
+
+        private func tappedMap(at point: CGPoint, coordinate: CLLocationCoordinate2D) {
+            guard let parent, let mapView else { return }
             // Una ruta sugerida (la más cercana a menos de 22 pt): elegirla
             if !parent.approachLines.isEmpty {
                 var best: (index: Int, distance: CGFloat)?
@@ -240,10 +278,11 @@ struct DesignerMapView: UIViewRepresentable {
                 }
                 try? map.addLayer(line)
             }
-            // La ruta y las sugeridas, siempre por encima
+            // La ruta y las sugeridas, siempre por encima (y las cimas sobre todo)
             drawnResult = -1
             drawRoute()
             drawnApproaches = -1
+            raisePeaks()
         }
 
         private func setTrailsVisible(_ visible: Bool) {
@@ -258,6 +297,7 @@ struct DesignerMapView: UIViewRepresentable {
         private func drawRoute() {
             guard let parent, let map = mapView?.mapboxMap else { return }
             drawnResult = parent.resultVersion
+            defer { raisePeaks() }
             for id in [Id.gradient, Id.pieces, Id.casing, Id.missingLine] where map.layerExists(withId: id) { try? map.removeLayer(withId: id) }
             for id in [Id.routeFull, Id.routePieces, Id.missing] where map.sourceExists(withId: id) { try? map.removeSource(withId: id) }
             let track = parent.track
@@ -339,6 +379,7 @@ struct DesignerMapView: UIViewRepresentable {
         private func drawApproaches(on mapView: MapView) {
             guard let parent, let map = mapView.mapboxMap else { return }
             drawnApproaches = parent.approachVersion
+            defer { raisePeaks() }
             for id in [Id.approachAltCasing, Id.approachAlt, Id.approachSelCasing, Id.approachSel] where map.layerExists(withId: id) {
                 try? map.removeLayer(withId: id)
             }
@@ -418,17 +459,7 @@ struct DesignerMapView: UIViewRepresentable {
             var chosen = Set(parent.waypoints.compactMap(\.peakId))
             if let id = parent.destination?.peakId { chosen.insert(id) }
 
-            // Cimas de la zona
-            for peak in parent.peaks {
-                let selected = chosen.contains(peak.id)
-                let flag = SummitFlagView(name: peak.nameEs ?? peak.name, elevation: peak.ele, scale: selected ? 1.15 : 0.85,
-                                          color: selected ? accent : .white, planted: true)
-                flag.isUserInteractionEnabled = true
-                flag.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(peakTapped(_:))))
-                peakOfView[ObjectIdentifier(flag)] = peak
-                add(flag.annotation(at: CLLocationCoordinate2D(latitude: peak.lat, longitude: peak.lon)), to: mapView)
-            }
-
+            // Las cimas de la zona van en una capa de Mapbox (`drawPeaks`)
             // El destino, si no lo dibuja ya otra cosa (una cima de la zona o un punto de la ruta)
             if let destination = parent.destination, !parent.waypoints.contains(where: { $0.id == destination.id }),
                destination.peakId == nil || !parent.peaks.contains(where: { $0.id == destination.peakId }) {
@@ -438,10 +469,7 @@ struct DesignerMapView: UIViewRepresentable {
             }
 
             // Aparcamientos y salidas siempre; fuentes, refugios y miradores, solo junto a la ruta
-            let nearRoute = Set(parent.route == nil ? [] : (parent.overlay?.places ?? []).filter { place in
-                parent.track.contains { Geo.distance($0.latitude, $0.longitude, place.point.lat, place.point.lon) < 300 }
-            }.map(\.id))
-            for place in parent.overlay?.places ?? [] where place.kind.isStart || nearRoute.contains(place.id) {
+            for place in parent.overlay?.places ?? [] where place.kind.isStart || nearRoute.ids.contains(place.id) {
                 let view = PlaceMarker(kind: place.kind)
                 view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(placeTapped(_:))))
                 placeOfView[ObjectIdentifier(view)] = place
@@ -469,6 +497,77 @@ struct DesignerMapView: UIViewRepresentable {
         private func add(_ annotation: ViewAnnotation, to mapView: MapView) {
             mapView.viewAnnotations.add(annotation)
             markers.append(annotation)
+        }
+
+        // MARK: Cimas
+
+        /// Las cimas en dos capas de símbolos: las de la zona, por altitud y sin solaparse (al alejarse
+        /// quedan las principales); las elegidas (destino y cimas de la ruta), siempre y en acento.
+        private func drawPeaks() {
+            guard let parent, let map = mapView?.mapboxMap else { return }
+            var chosen = Set(parent.waypoints.compactMap(\.peakId))
+            if let id = parent.destination?.peakId { chosen.insert(id) }
+            let key = "\(parent.peaks.map(\.id))|\(chosen.sorted())"
+            guard key != drawnPeaks else { return }
+            drawnPeaks = key
+            peakById = Dictionary(parent.peaks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let features: [Feature] = parent.peaks.map { peak in
+                var feature = Feature(geometry: .point(Point(CLLocationCoordinate2D(latitude: peak.lat, longitude: peak.lon))))
+                let name = peak.nameEs ?? peak.name
+                feature.properties = [
+                    "peakId": .number(Double(peak.id)),
+                    "label": .string(peak.ele.map { "\(name)\n\($0.groupedInteger) m" } ?? name),
+                    "rank": .number(-(peak.ele ?? 0)),
+                    "chosen": .number(chosen.contains(peak.id) ? 1 : 0),
+                ]
+                return feature
+            }
+            let data = GeoJSONSourceData.featureCollection(FeatureCollection(features: features))
+            if map.sourceExists(withId: Id.peaks) {
+                map.updateGeoJSONSource(withId: Id.peaks, data: data)
+                raisePeaks()
+                return
+            }
+            let accent = UIColor(named: "AccentColor") ?? .systemOrange
+            try? map.addImage(SummitFlag.image(.single, scale: 0.85, color: .white), id: Id.flagWhite)
+            try? map.addImage(SummitFlag.image(.single, scale: 1.1, color: accent), id: Id.flagAccent)
+            var source = GeoJSONSource(id: Id.peaks)
+            source.data = data
+            try? map.addSource(source)
+            func layer(_ id: String, chosen: Bool) -> SymbolLayer {
+                var layer = SymbolLayer(id: id, source: Id.peaks)
+                layer.filter = Exp(.eq) { Exp(.get) { "chosen" }; chosen ? 1.0 : 0.0 }
+                layer.iconImage = .constant(.name(chosen ? Id.flagAccent : Id.flagWhite))
+                layer.iconAnchor = .constant(.bottom)
+                layer.iconPitchAlignment = .constant(.viewport)
+                layer.iconAllowOverlap = .constant(chosen)
+                layer.textAllowOverlap = .constant(chosen)
+                layer.symbolSortKey = .expression(Exp(.get) { "rank" })
+                layer.textField = .expression(Exp(.get) { "label" })
+                layer.textFont = .constant(["DIN Pro Medium", "Arial Unicode MS Regular"])
+                layer.textSize = .constant(chosen ? 14 : 12)
+                layer.textColor = .constant(StyleColor(.white))
+                layer.textHaloColor = .constant(StyleColor(UIColor.black.withAlphaComponent(0.6)))
+                layer.textHaloWidth = .constant(1.3)
+                layer.textAnchor = .constant(.left)
+                layer.textJustify = .constant(.left)
+                layer.textOffset = .constant([1.4, -1.6])
+                // Sin sitio para el nombre, la bandera sola
+                layer.textOptional = .constant(true)
+                layer.iconEmissiveStrength = .constant(1)
+                layer.textEmissiveStrength = .constant(1)
+                return layer
+            }
+            try? map.addLayer(layer(Id.peaksZone, chosen: false))
+            try? map.addLayer(layer(Id.peaksChosen, chosen: true))
+        }
+
+        /// Las cimas, por encima de los senderos, la ruta y las sugeridas.
+        private func raisePeaks() {
+            guard let map = mapView?.mapboxMap else { return }
+            for id in [Id.peaksZone, Id.peaksChosen] where map.layerExists(withId: id) {
+                try? map.moveLayer(withId: id, to: .default)
+            }
         }
 
         @objc private func peakTapped(_ recognizer: UITapGestureRecognizer) {

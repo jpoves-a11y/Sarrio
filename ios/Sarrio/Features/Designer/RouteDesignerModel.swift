@@ -125,6 +125,28 @@ final class RouteDesignerModel {
     /// Hay algo hecho que aún no se ha guardado.
     var hasUnsavedChanges: Bool { design != savedDesign && design.waypoints.count >= 2 }
 
+    /// Las cimas que se ven en el mapa según el paso: eligiendo adónde, las de la zona (el mapa deja las
+    /// principales según el zoom); con destino, él y las 3 más altas a menos de 3 km; editando, las de
+    /// la ruta, las que quedan cerca y el destino.
+    var visiblePeaks: [Peak] {
+        switch stage {
+        case .destination:
+            return mapPeaks
+        case .suggestions, .manual:
+            guard let destination else { return [] }
+            let target = mapPeaks.filter { $0.id == destination.peakId }
+            let near = mapPeaks.filter {
+                $0.id != destination.peakId && Geo.distance($0.lat, $0.lon, destination.lat, destination.lon) < 3_000
+            }
+            return target + near.sorted { ($0.ele ?? 0) > ($1.ele ?? 0) }.prefix(3)
+        case .editing:
+            let nearby = result?.nearbyPeaks.map(\.peak) ?? []
+            let ids = Set(design.waypoints.compactMap(\.peakId) + [destination?.peakId].compactMap { $0 })
+            let shown = mapPeaks.filter { ids.contains($0.id) }
+            return shown + nearby.filter { peak in !shown.contains { $0.id == peak.id } }
+        }
+    }
+
     /// La primera cima (o el último punto): hacia donde se buscan salidas.
     private var mainTarget: GeoPoint? {
         (design.waypoints.first { $0.kind == .summit } ?? (hasStart ? design.waypoints.dropFirst().last : design.waypoints.last))?.point

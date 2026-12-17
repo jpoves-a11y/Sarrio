@@ -33,7 +33,7 @@ struct RouteDesignerView: View {
                         overlay: model.overlay,
                         overlayVersion: model.overlayVersion,
                         showTrails: model.showTrails,
-                        peaks: model.mapPeaks,
+                        peaks: model.visiblePeaks,
                         waypoints: model.design.waypoints,
                         route: model.route,
                         track: model.analysis?.track ?? [],
