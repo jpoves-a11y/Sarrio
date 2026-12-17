@@ -1,3 +1,4 @@
+import Combine
 import MapKit
 import PhotosUI
 import SwiftUI
@@ -20,6 +21,8 @@ struct EditProfileView: View {
     @State private var localPhoto: UIImage?
     @State private var uploading = false
     @State private var showPicker = false
+    @State private var showCoverPicker = false
+    @State private var hasCustomCover = false
 
     // Sugerencias de ciudad
     @State private var cities = CitySuggestions()
@@ -85,6 +88,19 @@ struct EditProfileView: View {
             }
 
             Section {
+                Button { showCoverPicker = true } label: {
+                    Label("Elegir de la galería", systemImage: "photo.on.rectangle")
+                }
+                if hasCustomCover {
+                    Button { ProfileCoverStore.remove(for: session.me?.id); hasCustomCover = false } label: {
+                        Label("Volver a mi techo en 3D", systemImage: "mountain.2")
+                    }
+                }
+            } header: {
+                Text("Portada")
+            }
+
+            Section {
                 Picker("Visibilidad por defecto", selection: $visibility) {
                     ForEach(Visibility.allCases) { v in
                         Label(v.title, systemImage: v.icon).tag(v)
@@ -105,6 +121,11 @@ struct EditProfileView: View {
                     Button("Guardar") { Task { await save() } }.fontWeight(.semibold)
                 }
             }
+        }
+        .coverPhotoPicker(isPresented: $showCoverPicker, userId: session.me?.id)
+        .onAppear { hasCustomCover = ProfileCoverStore.hasCustom(session.me?.id) }
+        .onReceive(NotificationCenter.default.publisher(for: .sarrioProfileCoverChanged)) { _ in
+            hasCustomCover = ProfileCoverStore.hasCustom(session.me?.id)
         }
         .photosPicker(isPresented: $showPicker, selection: $pickerItem, matching: .images)
         .onChange(of: pickerItem) { _, item in
@@ -212,7 +233,7 @@ struct EditProfileView: View {
     }
 }
 
-private struct CropSource: Identifiable {
+struct CropSource: Identifiable {
     let id = UUID()
     let image: UIImage
 }

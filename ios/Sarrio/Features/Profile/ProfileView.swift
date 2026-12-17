@@ -1,3 +1,4 @@
+import Combine
 import SarrioKit
 import SwiftUI
 
@@ -13,14 +14,37 @@ struct ProfileView: View {
     @State private var editing = false
     /// La portada ya no se ve: el nombre pasa a la barra.
     @State private var scrolled = false
+    @State private var choosingCover = false
+    @State private var hasCustomCover = false
 
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
                 if let me = session.me {
-                    ProfileCover(peak: highestPeak) { id in
+                    ProfileCover(peak: highestPeak, userId: me.id) { id in
                         deepLinks.globePeakId = id
                         deepLinks.tab = .globe
+                    }
+                    // Mantener pulsada: otra portada
+                    .contextMenu {
+                        Button { choosingCover = true } label: { Label("Elegir de la galería", systemImage: "photo.on.rectangle") }
+                        if hasCustomCover {
+                            Button { ProfileCoverStore.remove(for: me.id) } label: { Label("Volver a mi techo en 3D", systemImage: "mountain.2") }
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        // Con foto propia no hay rótulo: el botón va en su sitio
+                        Button { choosingCover = true } label: {
+                            Image(systemName: "camera")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                                .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 0.5))
+                        }
+                        .padding(.trailing, Theme.Spacing.m)
+                        .padding(.bottom, hasCustomCover ? 14 : 62)
+                        .accessibilityLabel("Cambiar la portada")
                     }
                     .onGeometryChange(for: Bool.self) { proxy in
                         proxy.frame(in: .named(ProfileCover.space)).maxY < 110
@@ -70,6 +94,11 @@ struct ProfileView: View {
         .task { await achievements.loadBadges() }
         .task { if social.friends == nil { await social.refreshFriends() } }
         .task { if plannedRoutes.routes.isEmpty { await plannedRoutes.load() } }
+        .coverPhotoPicker(isPresented: $choosingCover, userId: session.me?.id)
+        .onAppear { hasCustomCover = ProfileCoverStore.hasCustom(session.me?.id) }
+        .onReceive(NotificationCenter.default.publisher(for: .sarrioProfileCoverChanged)) { _ in
+            hasCustomCover = ProfileCoverStore.hasCustom(session.me?.id)
+        }
         .sheet(isPresented: $editing) {
             if let me = session.me { NavigationStack { EditProfileView(me: me) } }
         }

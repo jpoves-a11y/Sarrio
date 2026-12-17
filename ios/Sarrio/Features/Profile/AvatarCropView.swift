@@ -1,11 +1,19 @@
 import SwiftUI
 import UIKit
 
-/// Recorte de la foto de perfil: la imagen a pantalla completa bajo una máscara circular. Se
-/// pellizca para ampliar y se arrastra para encuadrar; el círculo nunca queda con huecos.
-/// «Usar» devuelve un JPEG cuadrado de 512 px.
+/// Qué se recorta: la foto de perfil (un círculo) o la portada (un rectángulo con su proporción).
+enum CropShape: Equatable {
+    case circle
+    /// Ancho entre alto.
+    case banner(aspect: CGFloat)
+}
+
+/// Recorte de una foto: la imagen a pantalla completa bajo una máscara (un círculo o la forma de la
+/// portada). Se pellizca para ampliar y se arrastra para encuadrar; la máscara nunca queda con huecos.
+/// «Usar» devuelve un JPEG: 512 px de lado (círculo) o 1.500 px de ancho (portada).
 struct AvatarCropView: View {
     let image: UIImage
+    var shape: CropShape = .circle
     var onCancel: () -> Void
     var onDone: (Data) -> Void
 
@@ -18,26 +26,25 @@ struct AvatarCropView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let side = min(geo.size.width, geo.size.height) - 48
-            let base = baseSize(for: side)
+            let frame = frameSize(in: geo.size)
+            let base = baseSize(for: frame)
             ZStack {
                 Color.black.ignoresSafeArea()
                 Image(uiImage: image)
                     .resizable()
                     .frame(width: base.width * scale, height: base.height * scale)
                     .offset(offset)
-                // Velo con un agujero circular
+                // Velo con el hueco de la forma
                 Rectangle()
                     .fill(.black.opacity(0.6))
                     .mask {
                         Rectangle()
-                            .overlay(Circle().frame(width: side, height: side).blendMode(.destinationOut))
+                            .overlay(hole.frame(width: frame.width, height: frame.height).blendMode(.destinationOut))
                             .compositingGroup()
                     }
                     .allowsHitTesting(false)
-                Circle()
-                    .stroke(.white.opacity(0.9), lineWidth: 1)
-                    .frame(width: side, height: side)
+                outline
+                    .frame(width: frame.width, height: frame.height)
                     .allowsHitTesting(false)
             }
             .frame(width: geo.size.width, height: geo.size.height)
@@ -47,7 +54,7 @@ struct AvatarCropView: View {
                     MagnifyGesture()
                         .onChanged { value in
                             scale = min(maxScale, max(1, lastScale * value.magnification))
-                            offset = clamp(offset, side: side, base: base)
+                            offset = clamp(offset, frame: frame, base: base)
                         }
                         .onEnded { _ in
                             lastScale = scale
@@ -57,7 +64,7 @@ struct AvatarCropView: View {
                         .onChanged { value in
                             let proposed = CGSize(width: lastOffset.width + value.translation.width,
                                                   height: lastOffset.height + value.translation.height)
-                            offset = clamp(proposed, side: side, base: base)
+                            offset = clamp(proposed, frame: frame, base: base)
                         }
                         .onEnded { _ in lastOffset = offset }
                 )
@@ -73,7 +80,7 @@ struct AvatarCropView: View {
                         .foregroundStyle(.white.opacity(0.7))
                     Spacer()
                     Button("Usar") {
-                        if let data = render(side: side, base: base) { onDone(data) }
+                        if let data = render(frame: frame, base: base) { onDone(data) }
                     }
                     .font(.sarrio(17, .bold))
                     .foregroundStyle(Theme.Colors.accent)
@@ -83,37 +90,67 @@ struct AvatarCropView: View {
             }
         }
         .statusBarHidden()
+        .sensoryFeedback(.impact(weight: .light), trigger: lastScale)
     }
 
-    /// Tamaño de la imagen a escala 1: cubre justo el círculo por su lado corto.
-    private func baseSize(for side: CGFloat) -> CGSize {
+    @ViewBuilder private var hole: some View {
+        switch shape {
+        case .circle: Circle()
+        case .banner: RoundedRectangle(cornerRadius: Theme.Radius.hero, style: .continuous)
+        }
+    }
+
+    @ViewBuilder private var outline: some View {
+        switch shape {
+        case .circle: Circle().stroke(.white.opacity(0.9), lineWidth: 1)
+        case .banner: RoundedRectangle(cornerRadius: Theme.Radius.hero, style: .continuous).stroke(.white.opacity(0.9), lineWidth: 1)
+        }
+    }
+
+    /// El hueco en pantalla: un círculo con margen, o la portada a todo el ancho (con margen).
+    private func frameSize(in size: CGSize) -> CGSize {
+        switch shape {
+        case .circle:
+            let side = min(size.width, size.height) - 48
+            return CGSize(width: side, height: side)
+        case let .banner(aspect):
+            let width = size.width - 24
+            return CGSize(width: width, height: width / max(aspect, 0.1))
+        }
+    }
+
+    /// Tamaño de la imagen a escala 1: cubre justo el hueco.
+    private func baseSize(for frame: CGSize) -> CGSize {
         let w = image.size.width, h = image.size.height
-        guard w > 0, h > 0 else { return CGSize(width: side, height: side) }
-        let k = side / min(w, h)
+        guard w > 0, h > 0 else { return frame }
+        let k = max(frame.width / w, frame.height / h)
         return CGSize(width: w * k, height: h * k)
     }
 
-    /// Que la imagen siempre cubra el círculo (sin bordes vacíos).
-    private func clamp(_ o: CGSize, side: CGFloat, base: CGSize) -> CGSize {
-        let maxX = max(0, (base.width * scale - side) / 2)
-        let maxY = max(0, (base.height * scale - side) / 2)
+    /// Que la imagen siempre cubra el hueco (sin bordes vacíos).
+    private func clamp(_ o: CGSize, frame: CGSize, base: CGSize) -> CGSize {
+        let maxX = max(0, (base.width * scale - frame.width) / 2)
+        let maxY = max(0, (base.height * scale - frame.height) / 2)
         return CGSize(width: min(maxX, max(-maxX, o.width)), height: min(maxY, max(-maxY, o.height)))
     }
 
-    /// Lo que queda dentro del círculo, a 512 × 512 en JPEG.
-    private func render(side: CGFloat, base: CGSize) -> Data? {
-        let output: CGFloat = 512
-        let k = output / side
+    /// Lo que queda dentro del hueco, en JPEG.
+    private func render(frame: CGSize, base: CGSize) -> Data? {
+        let output: CGSize = switch shape {
+        case .circle: CGSize(width: 512, height: 512)
+        case .banner: CGSize(width: 1_500, height: (1_500 * frame.height / frame.width).rounded())
+        }
+        let k = output.width / frame.width
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: output, height: output), format: format)
+        let renderer = UIGraphicsImageRenderer(size: output, format: format)
         let picture = renderer.image { _ in
             let w = base.width * scale * k, h = base.height * scale * k
-            let x = (output - w) / 2 + offset.width * k
-            let y = (output - h) / 2 + offset.height * k
+            let x = (output.width - w) / 2 + offset.width * k
+            let y = (output.height - h) / 2 + offset.height * k
             image.draw(in: CGRect(x: x, y: y, width: w, height: h))
         }
-        return picture.jpegData(compressionQuality: 0.8)
+        return picture.jpegData(compressionQuality: shape == .circle ? 0.8 : 0.86)
     }
 }

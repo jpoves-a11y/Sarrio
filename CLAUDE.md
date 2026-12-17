@@ -43,6 +43,7 @@ El plan completo por fases está en el README.
   - Firma: el App ID `.live` necesita el App Group `group.<bundle id>` asociado en developer.apple.com (la API de App Store Connect activa la capacidad, pero no asocia el grupo).
 - **Perfil** (`Features/Profile`):
   - la portada es tu techo en 3D (`ProfileCover`, con las vistas del widget: `WidgetPublisher.view(ofPeak:)`); al tocarla, vuelas a esa cima en el Globo;
+  - se puede cambiar por una foto de la galería, encuadrada a la forma de la portada (`AvatarCropView` con `.banner`). Se elige con la cámara de la portada, manteniéndola pulsada o desde Editar perfil, y se guarda solo en el iPhone (`ProfileCoverStore`);
   - debajo, tu foto con «Editar perfil», tu nombre y tus amigos;
   - las cifras «Siempre · año», con barras por año o por mes (`ProfileFigures`, `/v1/me/stats`);
   - las secciones van en bloques (`Block`, en `Core/Design/Shelf.swift`): Emblemas en vitrina, y Salidas y Mis rutas en filas de una línea;

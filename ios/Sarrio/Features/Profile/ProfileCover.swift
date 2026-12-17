@@ -1,20 +1,96 @@
 import Combine
+import PhotosUI
 import SarrioKit
 import SwiftUI
 import UIKit
 
-/// La portada del perfil: tu cima más alta en relieve 3D (las vistas que la app pinta para el widget
-/// del vuelo), con un acercamiento muy lento, y su nombre. Se estira al tirar hacia abajo y, al
-/// tocarla, vuelas a esa cima en el Globo. Mientras no hay vistas, una cordillera dibujada.
+extension Notification.Name {
+    /// Has elegido otra portada (o has vuelto a la de tu techo).
+    static let sarrioProfileCoverChanged = Notification.Name("sarrio.profileCoverChanged")
+}
+
+/// La portada elegida de la galería, guardada en el iPhone (una por usuario).
+enum ProfileCoverStore {
+    private static func url(for userId: String?) -> URL? {
+        guard let userId, let folder = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                                     appropriateFor: nil, create: true) else { return nil }
+        return folder.appending(path: "profile-cover-\(userId).jpg")
+    }
+
+    static func image(for userId: String?) -> UIImage? {
+        url(for: userId).flatMap { UIImage(contentsOfFile: $0.path()) }
+    }
+
+    static func hasCustom(_ userId: String?) -> Bool {
+        url(for: userId).map { FileManager.default.fileExists(atPath: $0.path()) } ?? false
+    }
+
+    static func save(_ jpeg: Data, for userId: String?) {
+        guard let url = url(for: userId) else { return }
+        try? jpeg.write(to: url, options: .atomic)
+        NotificationCenter.default.post(name: .sarrioProfileCoverChanged, object: nil)
+    }
+
+    /// Vuelve a tu techo en 3D.
+    static func remove(for userId: String?) {
+        guard let url = url(for: userId) else { return }
+        try? FileManager.default.removeItem(at: url)
+        NotificationCenter.default.post(name: .sarrioProfileCoverChanged, object: nil)
+    }
+}
+
+/// Elegir una foto de la galería y encuadrarla en la forma de la portada.
+struct CoverPhotoPicking: ViewModifier {
+    @Binding var isPresented: Bool
+    var userId: String?
+    @State private var item: PhotosPickerItem?
+    @State private var cropping: CropSource?
+
+    func body(content: Content) -> some View {
+        content
+            .photosPicker(isPresented: $isPresented, selection: $item, matching: .images)
+            .onChange(of: item) { _, picked in
+                guard let picked else { return }
+                Task {
+                    if let data = try? await picked.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                        cropping = CropSource(image: image.normalizedOrientation())
+                    }
+                    item = nil
+                }
+            }
+            .fullScreenCover(item: $cropping) { source in
+                AvatarCropView(image: source.image, shape: .banner(aspect: ProfileCover.aspect), onCancel: { cropping = nil }) { jpeg in
+                    cropping = nil
+                    ProfileCoverStore.save(jpeg, for: userId)
+                }
+            }
+    }
+}
+
+extension View {
+    func coverPhotoPicker(isPresented: Binding<Bool>, userId: String?) -> some View {
+        modifier(CoverPhotoPicking(isPresented: isPresented, userId: userId))
+    }
+}
+
+/// La portada del perfil. Por defecto, tu cima más alta en relieve 3D (las vistas que la app pinta
+/// para el widget del vuelo), con un acercamiento muy lento, y su nombre; al tocarla, vuelas a esa
+/// cima en el Globo. También puede ser una foto tuya de la galería, encuadrada a su tamaño. Se estira
+/// al tirar hacia abajo. Mientras no hay vistas, una cordillera dibujada.
 struct ProfileCover: View {
     static let height: CGFloat = 250
+    /// La proporción para encuadrar una foto (la portada en un iPhone normal).
+    static let aspect: CGFloat = 393.0 / 250.0
     /// El espacio de coordenadas del desplazamiento del perfil.
     nonisolated static let space = "profile"
 
     var peak: PeakRef?
+    var userId: String?
     var onOpen: (Int64) -> Void
 
     @State private var image: UIImage?
+    /// La foto elegida de la galería (en vez de tu techo).
+    @State private var custom: UIImage?
     @State private var drift = false
 
     var body: some View {
@@ -25,7 +101,7 @@ struct ProfileCover: View {
                 // Para leer la hora y el engranaje arriba, y el nombre abajo
                 LinearGradient(colors: [.black.opacity(0.34), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45))
                 LinearGradient(colors: [.clear, .black.opacity(0.42)], startPoint: UnitPoint(x: 0.5, y: 0.55), endPoint: .bottom)
-                if let peak { label(peak) }
+                if custom == nil, let peak { label(peak) }
             }
             .frame(width: geo.size.width, height: geo.size.height + pull)
             .clipped()
@@ -34,19 +110,26 @@ struct ProfileCover: View {
         .frame(height: Self.height)
         .contentShape(Rectangle())
         .onTapGesture {
-            guard let id = peak?.id else { return }
+            guard custom == nil, let id = peak?.id else { return }
             UISelectionFeedbackGenerator().selectionChanged()
             onOpen(id)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(peak.map { "Tu techo: \($0.displayName)" } ?? "Portada")
-        .accessibilityAddTraits(peak == nil ? [] : .isButton)
+        .accessibilityLabel(custom != nil ? "Portada" : peak.map { "Tu techo: \($0.displayName)" } ?? "Portada")
+        .accessibilityAddTraits(peak == nil || custom != nil ? [] : .isButton)
         .task(id: peak?.id) { load() }
         .onReceive(NotificationCenter.default.publisher(for: .sarrioPeakViewsRendered)) { _ in load() }
+        .onReceive(NotificationCenter.default.publisher(for: .sarrioProfileCoverChanged)) { _ in load() }
     }
 
     @ViewBuilder private func backdrop(width: CGFloat, height: CGFloat) -> some View {
-        if let image {
+        if let custom {
+            Image(uiImage: custom)
+                .resizable()
+                .scaledToFill()
+                .frame(width: width, height: height)
+                .transition(.opacity)
+        } else if let image {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
@@ -88,11 +171,11 @@ struct ProfileCover: View {
     }
 
     private func load() {
-        guard let id = peak?.id else {
-            image = nil
-            return
+        let photo = ProfileCoverStore.image(for: userId)
+        let found = peak.flatMap { WidgetPublisher.view(ofPeak: $0.id) }
+        withAnimation(.easeInOut(duration: 0.6)) {
+            custom = photo
+            image = found
         }
-        let found = WidgetPublisher.view(ofPeak: id)
-        withAnimation(.easeInOut(duration: 0.6)) { image = found }
     }
 }
