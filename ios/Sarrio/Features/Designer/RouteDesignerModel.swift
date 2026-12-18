@@ -40,7 +40,11 @@ final class RouteDesignerModel {
 
     private(set) var stage: Stage = .destination {
         // Las rutas sugeridas solo se ven en su paso
-        didSet { if oldValue != stage { approachVersion += 1 } }
+        didSet {
+            guard oldValue != stage else { return }
+            approachVersion += 1
+            marking = nil
+        }
     }
     /// Adónde se quiere ir: la cima o el punto elegido al empezar.
     private(set) var destination: RouteDesign.Waypoint?
@@ -237,7 +241,9 @@ final class RouteDesignerModel {
         case let .manual(step):
             placeManually(RouteDesign.Waypoint(point: point, kind: step == .start ? .start : .via), step: step)
         case .editing:
-            if !hasStart {
+            if let mark = marking {
+                markInEditor(RouteDesign.Waypoint(point: point, kind: mark == .start ? .start : .via), mark)
+            } else if !hasStart {
                 setStart(point, name: nil, kind: .start)
             } else {
                 apply { $0.waypoints.append(RouteDesign.Waypoint(point: point, kind: .via)) }
@@ -267,7 +273,7 @@ final class RouteDesignerModel {
         case .manual(.start):
             return
         case .editing:
-            break
+            if marking == .end { return markInEditor(summit, .end) }
         }
         if let index = design.waypoints.firstIndex(where: { $0.peakId == peak.id }) {
             apply { $0.waypoints.remove(at: index) }
@@ -307,7 +313,11 @@ final class RouteDesignerModel {
         case let .manual(step):
             placeManually(step == .start ? Self.startWaypoint(place) : RouteDesign.Waypoint(point: place.point, kind: .via, name: place.title), step: step)
         case .editing:
-            selectedPlace = place
+            if let mark = marking {
+                markInEditor(mark == .start ? Self.startWaypoint(place) : RouteDesign.Waypoint(point: place.point, kind: .via, name: place.title), mark)
+            } else {
+                selectedPlace = place
+            }
         }
     }
 
@@ -468,6 +478,73 @@ final class RouteDesignerModel {
 
     /// Lista para editar: con salida y, si es solo ida, con final.
     var manualReady: Bool { hasStart && (design.ending != .none || manualEnd != nil) && analysis != nil }
+
+    // MARK: Misma salida que llegada
+
+    /// Editando: lo que pone el próximo toque en el mapa (la salida o la llegada), si se ha pedido.
+    private(set) var marking: ManualStep?
+    /// La vuelta de antes de apagar «Misma salida que llegada», para volver a ella.
+    private var lastLoopEnding: RouteDesign.Ending = .sameWay
+
+    /// Se vuelve a la salida (ida y vuelta o circular); si no, se acaba en la llegada.
+    var sameStartAndEnd: Bool { design.ending != .none }
+
+    /// La llegada cuando no es la salida: el último punto.
+    var arrival: RouteDesign.Waypoint? {
+        guard design.ending == .none, design.waypoints.count >= 2, let last = design.waypoints.last,
+              stage == .editing || last.id != destination?.id else { return nil }
+        return last
+    }
+
+    /// Se está esperando el toque que marca la salida o la llegada.
+    func isMarking(_ step: ManualStep) -> Bool {
+        switch stage {
+        case let .manual(current): !sameStartAndEnd && current == step
+        case .editing: marking == step
+        default: false
+        }
+    }
+
+    func setSameStartAndEnd(_ on: Bool) {
+        guard on != sameStartAndEnd else { return }
+        if !on { lastLoopEnding = design.ending }
+        switch stage {
+        case .manual:
+            setManualEnding(on ? lastLoopEnding : .none)
+        case .editing:
+            setEnding(on ? lastLoopEnding : .none)
+            marking = on ? nil : .end
+        default:
+            break
+        }
+    }
+
+    /// Pide marcar la salida o la llegada con el próximo toque.
+    func mark(_ step: ManualStep) {
+        switch stage {
+        case .manual: setManualStep(step)
+        case .editing: marking = marking == step ? nil : step
+        default: break
+        }
+    }
+
+    /// Editando: la salida sustituye al primer punto; la llegada, al último si era un paso (si no, se añade).
+    private func markInEditor(_ waypoint: RouteDesign.Waypoint, _ step: ManualStep) {
+        marking = nil
+        switch step {
+        case .start:
+            setStart(waypoint.point, name: waypoint.name, kind: waypoint.kind == .parking ? .parking : .start)
+        case .end:
+            apply { design in
+                if design.waypoints.count >= 2, let last = design.waypoints.last, last.kind == .via {
+                    design.waypoints[design.waypoints.count - 1] = waypoint
+                } else {
+                    design.waypoints.append(waypoint)
+                }
+                design.ending = .none
+            }
+        }
+    }
 
     func setManualEnding(_ ending: RouteDesign.Ending) {
         guard case .manual = stage, let destination else { return }

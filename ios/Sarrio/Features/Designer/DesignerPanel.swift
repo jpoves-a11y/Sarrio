@@ -5,10 +5,8 @@ import SwiftUI
 /// Desplegada: avisos, sugerencias, puntos, opciones, perfil, terreno, rutas señalizadas y lo que
 /// hay en el camino. Todo se recalcula al editar.
 struct DesignerPanel: View {
-    static let collapsed = PresentationDetent.height(196)
-
     @Bindable var model: RouteDesignerModel
-    @Binding var detent: PresentationDetent
+    @Binding var height: DesignerSheetHeight
     var onSaved: (PlannedRoute) -> Void
     var onClose: () -> Void
 
@@ -30,8 +28,8 @@ struct DesignerPanel: View {
                     editor
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Theme.Spacing.m)
-            .padding(.top, Theme.Spacing.s)
             .animation(Theme.Motion.spring, value: model.stage)
         }
         .background(Theme.Colors.page)
@@ -120,7 +118,7 @@ struct DesignerPanel: View {
                 .accessibilityLabel("Buscar una cima")
                 Spacer(minLength: 0)
                 if let count = model.analysis?.warnings.count, count > 0 {
-                    Button { detent = .large } label: {
+                    Button { withAnimation(Theme.Motion.spring) { height = .large } } label: {
                         Label("\(count)", systemImage: "exclamationmark.triangle")
                             .font(.sarrio(14, .bold))
                             .foregroundStyle(Theme.Colors.accent)
@@ -375,10 +373,7 @@ struct DesignerPanel: View {
     private var options: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.m) {
             SectionHeader(title: "Opciones")
-            Picker("Vuelta", selection: Binding(get: { model.design.ending }, set: { model.setEnding($0) })) {
-                ForEach(RouteDesign.Ending.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
+            StartEndControls(model: model)
             // En su propia fila: el menú con el nombre largo se montaba sobre los interruptores
             VStack(alignment: .leading, spacing: Theme.Spacing.s) {
                 Text("Dificultad máxima").font(.sarrio(15)).foregroundStyle(Theme.Colors.textPrimary)

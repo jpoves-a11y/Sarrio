@@ -279,6 +279,69 @@ private struct ChipsFlow: Layout {
     }
 }
 
+// MARK: - Misma salida que llegada
+
+/// «Misma salida que llegada»: encendido, ida y vuelta o circular; apagado, dos botones para marcar
+/// en el mapa la salida y la llegada. En «Tu salida» y en las opciones del editor.
+struct StartEndControls: View {
+    @Bindable var model: RouteDesignerModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            Toggle(isOn: Binding(get: { model.sameStartAndEnd }, set: { model.setSameStartAndEnd($0) })) {
+                Text("Misma salida que llegada")
+                    .font(.sarrio(15))
+                    .foregroundStyle(Theme.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .tint(Theme.Colors.accent)
+            .frame(minHeight: 44)
+            if model.sameStartAndEnd {
+                Picker("Vuelta", selection: Binding(
+                    get: { model.design.ending == .otherWay ? RouteDesign.Ending.otherWay : .sameWay },
+                    set: { ending in model.stage == .editing ? model.setEnding(ending) : model.setManualEnding(ending) }
+                )) {
+                    Text(RouteDesign.Ending.sameWay.title).tag(RouteDesign.Ending.sameWay)
+                    Text(RouteDesign.Ending.otherWay.title).tag(RouteDesign.Ending.otherWay)
+                }
+                .pickerStyle(.segmented)
+            } else {
+                HStack(spacing: Theme.Spacing.s) {
+                    markButton("Marcar salida", icon: "figure.hiking", step: .start,
+                               value: model.hasStart ? (model.design.waypoints.first?.name ?? "Punto del mapa") : nil)
+                    markButton("Marcar llegada", icon: "flag.checkered", step: .end,
+                               value: model.arrival.map { $0.name ?? "Punto del mapa" })
+                }
+            }
+        }
+        .animation(Theme.Motion.spring, value: model.sameStartAndEnd)
+    }
+
+    private func markButton(_ title: String, icon: String, step: RouteDesignerModel.ManualStep, value: String?) -> some View {
+        let active = model.isMarking(step)
+        return Button { withAnimation(Theme.Motion.snappy) { model.mark(step) } } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Label(title, systemImage: icon)
+                    .font(.sarrio(14, .semibold))
+                    .foregroundStyle(active ? Theme.Colors.accent : Theme.Colors.textPrimary)
+                Text(active ? "Toca el mapa" : value ?? "Sin marcar")
+                    .font(.sarrio(12))
+                    .foregroundStyle(active ? Theme.Colors.accent : Theme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(active ? Theme.Colors.accent.opacity(0.08) : Theme.Colors.groupedBackground,
+                        in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                .stroke(active ? Theme.Colors.accent : Theme.Colors.separator, lineWidth: active ? 1.5 : 0.5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
 // MARK: - La salida a mano
 
 /// «Tu salida»: de dónde sales (un aparcamiento o cualquier punto del mapa), cómo vuelves y, si es
@@ -292,17 +355,12 @@ struct DesignerManualStage: View {
                 .font(.sarrio(22, .semibold))
                 .foregroundStyle(Theme.Colors.textPrimary)
             let start = model.manualStart
-            step(icon: start?.kind == .parking ? "p.square" : "figure.hiking", label: "Sales de",
-                 value: start.map { $0.name ?? "Punto del mapa" }, placeholder: "Toca un aparcamiento (P) o el mapa",
-                 active: model.stage == .manual(.start)) { model.setManualStep(.start) }
-            Picker("Vuelta", selection: Binding(get: { model.design.ending }, set: { model.setManualEnding($0) })) {
-                ForEach(RouteDesign.Ending.allCases, id: \.self) { Text($0.title).tag($0) }
+            if model.sameStartAndEnd {
+                step(icon: start?.kind == .parking ? "p.square" : "figure.hiking", label: "Sales de",
+                     value: start.map { $0.name ?? "Punto del mapa" }, placeholder: "Toca un aparcamiento (P) o el mapa",
+                     active: model.stage == .manual(.start)) { model.setManualStep(.start) }
             }
-            .pickerStyle(.segmented)
-            if model.design.ending == .none {
-                step(icon: "flag.checkered", label: "Acabas en", value: model.manualEnd.map { $0.name ?? "Punto del mapa" },
-                     placeholder: "Toca dónde acabas", active: model.stage == .manual(.end)) { model.setManualStep(.end) }
-            }
+            StartEndControls(model: model)
             if let analysis = model.analysis {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.m) {
                     figure(RouteFormat.distance(analysis.distance), "distancia")

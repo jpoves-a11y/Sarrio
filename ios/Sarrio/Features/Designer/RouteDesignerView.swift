@@ -14,7 +14,7 @@ struct RouteDesignerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model: RouteDesignerModel?
     @State private var showsPanel = false
-    @State private var detent: PresentationDetent = DesignerPanel.collapsed
+    @State private var height: DesignerSheetHeight = .collapsed
 
     /// Donde abre el mapa: la ruta que se edita, la cima pedida, tu última cumbre o el Pirineo.
     private var initialCenter: CLLocationCoordinate2D {
@@ -50,7 +50,7 @@ struct RouteDesignerView: View {
                         approachVersion: model.approachVersion,
                         editable: model.stage == .editing,
                         ending: model.design.ending,
-                        fitBottom: fitBottom(model, height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom),
+                        fitBottom: height.points(in: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom) + 20,
                         onTapMap: { model.tapMap($0) },
                         onTapRoute: { model.tapRoute($0) },
                         onTapPeak: { model.tapPeak($0) },
@@ -75,33 +75,31 @@ struct RouteDesignerView: View {
                     .animation(Theme.Motion.spring, value: model.selectedPlace?.id)
                     .animation(Theme.Motion.spring, value: model.isLoading)
                     .animation(Theme.Motion.spring, value: model.stage)
+
+                    if showsPanel {
+                        DesignerSheet(height: $height, screen: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom) {
+                            DesignerPanel(model: model, height: $height, onSaved: saved, onClose: close)
+                        }
+                        .transition(.move(edge: .bottom))
+                    }
                 }
             }
+            .animation(Theme.Motion.spring, value: showsPanel)
         }
         // Eligiendo adónde y por dónde, la hoja a media pantalla; editando, plegada con las cifras
         .onChange(of: model?.stage) { _, stage in
             guard let stage else { return }
-            withAnimation(Theme.Motion.spring) { detent = stage == .editing ? DesignerPanel.collapsed : .medium }
+            withAnimation(Theme.Motion.spring) { height = stage == .editing ? .collapsed : .medium }
         }
         .task {
             guard model == nil else { return }
             let created = RouteDesignerModel(peakPackStore: peakPackStore, center: initialCenter, peak: request.peak, editing: request.route)
-            detent = created.stage == .editing ? DesignerPanel.collapsed : .medium
+            height = created.stage == .editing ? .collapsed : .medium
             model = created
             // La hoja, ya con la pantalla a la vista
             try? await Task.sleep(for: .milliseconds(350))
             showsPanel = true
             await created.start()
-        }
-        .sheet(isPresented: $showsPanel) {
-            if let model {
-                DesignerPanel(model: model, detent: $detent, onSaved: saved, onClose: close)
-                    .presentationDetents([DesignerPanel.collapsed, .medium, .large], selection: $detent)
-                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-                    .presentationDragIndicator(.visible)
-                    .presentationCornerRadius(Theme.Radius.hero)
-                    .interactiveDismissDisabled()
-            }
         }
     }
 
@@ -244,11 +242,6 @@ struct RouteDesignerView: View {
             if let capacity = place.capacity { parts.append("\(capacity) plazas") }
         }
         return parts.joined(separator: " · ")
-    }
-
-    /// Lo que tapa la hoja por abajo: media pantalla al elegir, la hoja plegada al editar.
-    private func fitBottom(_ model: RouteDesignerModel, height: CGFloat) -> CGFloat {
-        model.stage == .editing ? 260 : height * 0.5 + 24
     }
 
     /// «4 h 05», «45 min» (de 5 en 5 minutos), para las etiquetas del mapa.
