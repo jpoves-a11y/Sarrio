@@ -47,7 +47,7 @@ Strava queda descartado: su API Agreement (noviembre de 2024) no permite mostrar
 
 ## Web
 
-La web (`web/`) es Sarrio en el ordenador: la biblioteca con los mapas 3D, el globo, logros, estadísticas, amigos y ajustes, y «Añadir rutas» para soltar el ZIP de Strava (que Strava solo deja pedir desde el ordenador). Se entra escaneando un QR con el iPhone (Ajustes › Conectar un ordenador en la app).
+La web (`web/`) es Sarrio en el ordenador: la biblioteca con los mapas 3D, el globo con el buscador de picos, logros, estadísticas, amigos y ajustes; el vuelo 3D de cada salida y su vídeo para compartir (MP4 hecho en el navegador); las rutas por hacer y el diseñador de rutas por los senderos de OpenStreetMap; y «Añadir rutas» para soltar el ZIP de Strava (que Strava solo deja pedir desde el ordenador) o archivos GPX, FIT y TCX. Se entra escaneando un QR con el iPhone (Ajustes › Conectar un ordenador en la app).
 
 - La sirve el mismo Worker que la API: `npx wrangler deploy` (en `backend/`) la compila, la empaqueta dentro del Worker y la publica junto a la API.
 - En producción: https://sarrio.runna-io-api.workers.dev

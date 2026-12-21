@@ -67,7 +67,7 @@ En marketing, redes, la App Store y la web **solo se menciona lo que la app ofre
 - Retos: listas oficiales (Tresmiles de la Maladeta, Techos de Sierra Nevada, Grandes de Picos de Europa, Gredos, Cuatromiles de los Alpes, Gran Slam Ibérico, Rey del Pirineo), con el progreso y cada cima marcada. (Los retos propios se van a quitar de la app: no se mencionan.)
 - Amigos: buscar e invitar con un enlace; en el feed, sus cimas, sus emblemas y sus retos completados, con me gusta y comentarios; notificaciones y perfiles con foto.
 - Privacidad: zonas de privacidad (ocultan el inicio y el final de tus rutas) y visibilidad de cada cosa.
-- Sarrio en el ordenador (web, añadida el 21 de diciembre de 2026): se entra escaneando un código con el iPhone; la biblioteca con los mapas 3D, el globo, los emblemas y retos, las estadísticas, los amigos y los ajustes, y subir rutas desde el ordenador (GPX, FIT, TCX o el ZIP con el historial que exportas de tu cuenta).
+- Sarrio en el ordenador (web, añadida el 21 de diciembre de 2026): se entra escaneando un código con el iPhone; la biblioteca con los mapas 3D, el globo con el buscador de picos, los emblemas y retos, las estadísticas, los amigos y los ajustes; el vuelo 3D de cada salida y su vídeo para compartir; las rutas por hacer y el diseñador de rutas; y subir rutas desde el ordenador (GPX, FIT, TCX o el ZIP con el historial que exportas de tu cuenta).
 
 **Qué contar primero**: la biblioteca con cada cima en un mapa 3D (y el replay), los retos y emblemas, los amigos y las estadísticas. De dónde salen las rutas (Apple Health, archivos, Polar) y las cimas añadidas a mano se explican más adelante, no son protagonistas.
 
