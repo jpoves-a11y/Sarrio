@@ -15,6 +15,7 @@ const ChallengeDetailPage = lazy(() => import("../pages/ChallengeDetail").then((
 const Profile = lazy(() => import("../pages/Profile").then((m) => ({ default: m.Profile })));
 const UserProfilePage = lazy(() => import("../pages/UserProfile").then((m) => ({ default: m.UserProfilePage })));
 const Notifications = lazy(() => import("../pages/Notifications").then((m) => ({ default: m.Notifications })));
+const ReplayPage = lazy(() => import("../pages/Replay").then((m) => ({ default: m.ReplayPage })));
 const SettingsPage = lazy(() => import("../pages/Settings").then((m) => ({ default: m.SettingsPage })));
 
 function RequireSession({ children }: { children: ReactNode }) {
@@ -42,6 +43,7 @@ export function App() {
           <Route path="/cumbres" element={<Summits />} />
           <Route path="/pico/:peakId" element={<PeakDetail />} />
           <Route path="/actividad/:id" element={<ActivityDetailPage />} />
+          <Route path="/actividad/:id/vuelo" element={<ReplayPage />} />
           <Route path="/anadir" element={<AddRoutes />} />
           <Route path="/amigos" element={<Friends />} />
           <Route path="/globo" element={<GlobePage />} />

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Lock, Globe, Users, Pencil, Trash2, MountainSnow } from "lucide-react";
+import { ArrowLeft, Lock, Globe, Users, Pencil, Trash2, MountainSnow, Play } from "lucide-react";
 import { api } from "../api/api";
 import type { ActivityDetail, Visibility } from "../api/types";
 import { useSession } from "../auth/session";
@@ -71,6 +71,11 @@ function ActivityView({ detail, onChange }: { detail: ActivityDetail; onChange: 
           <span className="chip">
             <VisIcon /> {VISIBILITY[activity.visibility].label}
           </span>
+          {points.length >= 2 && (
+            <Link to={`/actividad/${activity.id}/vuelo`} className="btn primary small">
+              <Play size={15} /> Ver en 3D
+            </Link>
+          )}
           {mine && (
             <>
               <button className="btn ghost small" onClick={() => setEditing(true)}>
