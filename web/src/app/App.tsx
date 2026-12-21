@@ -16,6 +16,8 @@ const Profile = lazy(() => import("../pages/Profile").then((m) => ({ default: m.
 const UserProfilePage = lazy(() => import("../pages/UserProfile").then((m) => ({ default: m.UserProfilePage })));
 const Notifications = lazy(() => import("../pages/Notifications").then((m) => ({ default: m.Notifications })));
 const ReplayPage = lazy(() => import("../pages/Replay").then((m) => ({ default: m.ReplayPage })));
+const PlannedReplayPage = lazy(() => import("../pages/Replay").then((m) => ({ default: m.PlannedReplayPage })));
+const PlannedRoutePage = lazy(() => import("../pages/PlannedRoute").then((m) => ({ default: m.PlannedRoutePage })));
 const SettingsPage = lazy(() => import("../pages/Settings").then((m) => ({ default: m.SettingsPage })));
 
 function RequireSession({ children }: { children: ReactNode }) {
@@ -44,6 +46,8 @@ export function App() {
           <Route path="/pico/:peakId" element={<PeakDetail />} />
           <Route path="/actividad/:id" element={<ActivityDetailPage />} />
           <Route path="/actividad/:id/vuelo" element={<ReplayPage />} />
+          <Route path="/ruta/:id" element={<PlannedRoutePage />} />
+          <Route path="/ruta/:id/vuelo" element={<PlannedReplayPage />} />
           <Route path="/anadir" element={<AddRoutes />} />
           <Route path="/amigos" element={<Friends />} />
           <Route path="/globo" element={<GlobePage />} />

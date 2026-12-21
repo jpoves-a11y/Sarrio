@@ -1,5 +1,5 @@
 import { sportFromFit } from "./sport";
-import { TrackParseError, type ParsedTrack, type SportType, type TrackPoint } from "./types";
+import { emptyClues, TrackParseError, type ParsedTrack, type SportType, type TrackClues, type TrackPoint } from "./types";
 
 /**
  * Lector mínimo de FIT (port de `FITParser.swift`): mensajes `record` (posición, altitud, hora) y el
@@ -8,8 +8,14 @@ import { TrackParseError, type ParsedTrack, type SportType, type TrackPoint } fr
  */
 const FIT_EPOCH_OFFSET_S = 631_065_600;
 const SEMICIRCLE = 180 / 2_147_483_648;
+const MSG_FILE_ID = 0;
 const MSG_SESSION = 18;
 const MSG_RECORD = 20;
+
+interface State {
+  sport?: SportType;
+  clues: TrackClues;
+}
 
 interface Definition {
   global: number;
@@ -26,7 +32,7 @@ function readUInt(b: Uint8Array, offset: number, size: number, bigEndian: boolea
 
 export function parseFIT(bytes: Uint8Array): ParsedTrack {
   const points: TrackPoint[] = [];
-  const state: { sport?: SportType } = {};
+  const state: State = { clues: emptyClues() };
   let offset = 0;
   while (offset + 12 <= bytes.length) {
     const end = parseFile(bytes, offset, points, state);
@@ -34,10 +40,10 @@ export function parseFIT(bytes: Uint8Array): ParsedTrack {
     offset = end;
   }
   if (!points.length) throw new TrackParseError("noPoints");
-  return { points, sport: state.sport };
+  return { points, sport: state.sport, clues: state.clues };
 }
 
-function parseFile(b: Uint8Array, start: number, points: TrackPoint[], state: { sport?: SportType }): number {
+function parseFile(b: Uint8Array, start: number, points: TrackPoint[], state: State): number {
   const headerSize = b[start]!;
   if ((headerSize !== 12 && headerSize !== 14) || start + headerSize > b.length) throw new TrackParseError("invalidFIT", "cabecera");
   if (b[start + 8] !== 0x2e || b[start + 9] !== 0x46 || b[start + 10] !== 0x49 || b[start + 11] !== 0x54)
@@ -98,7 +104,7 @@ function readData(
   compressedTimestamp: number | null,
   ts: { last: number },
   points: TrackPoint[],
-  state: { sport?: SportType },
+  state: State,
 ): number {
   const total = def.fields.reduce((s, f) => s + f.size, 0) + def.developerBytes;
   if (start + total > end) throw new TrackParseError("invalidFIT", "mensaje truncado");
@@ -117,7 +123,17 @@ function readData(
   const t253 = uint(253, 4);
   if (t253 != null && t253 !== 0xffffffff) ts.last = t253;
 
-  if (def.global === MSG_RECORD) {
+  if (def.global === MSG_FILE_ID) {
+    // Tipo de archivo: 4 actividad, 6 curso (un recorrido para seguir)
+    const type = uint(0, 1);
+    if (type === 4) state.clues.kind = "activity";
+    else if (type === 6) state.clues.kind = "course";
+  } else if (def.global === MSG_RECORD) {
+    const hr = uint(3, 1), cad = uint(4, 1), power = uint(7, 2), temp = uint(13, 1);
+    if (hr != null && hr !== 0xff && hr > 0) state.clues.sensors.add("heartRate");
+    if (cad != null && cad !== 0xff && cad > 0) state.clues.sensors.add("cadence");
+    if (power != null && power !== 0xffff && power > 0) state.clues.sensors.add("power");
+    if (temp != null && temp !== 0x7f) state.clues.sensors.add("temperature");
     const rawLat = uint(0, 4);
     const rawLon = uint(1, 4);
     if (rawLat != null && rawLon != null && rawLat !== 0x7fffffff && rawLon !== 0x7fffffff) {

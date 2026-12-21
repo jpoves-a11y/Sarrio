@@ -19,6 +19,8 @@ import type {
   Me,
   NewChallenge,
   PeakPack,
+  PlannedRoute,
+  PlannedRouteDetail,
   PeakRef,
   Person,
   PrivacyZone,
@@ -64,6 +66,14 @@ export const api = {
   deleteActivity: (id: string) => http.delete(`/v1/activities/${enc(id)}`),
   library: () => http.get<Library>("/v1/ascents"),
   deleteAscent: (id: string) => http.delete(`/v1/ascents/${enc(id)}`),
+
+  // Rutas por hacer
+  plannedRoutes: () => http.get<{ routes: PlannedRoute[] }>("/v1/routes").then((r) => r.routes),
+  plannedRoute: (id: string) => http.get<PlannedRouteDetail>(`/v1/routes/${enc(id)}`),
+  savePlannedRoute: (body: unknown) => http.post<{ route: PlannedRoute; created: boolean }>("/v1/routes", body),
+  updatePlannedRoute: (id: string, body: unknown) => http.put<{ route: PlannedRoute }>(`/v1/routes/${enc(id)}`, body),
+  renamePlannedRoute: (id: string, title: string) => http.patch<{ route: PlannedRoute }>(`/v1/routes/${enc(id)}`, { title }),
+  deletePlannedRoute: (id: string) => http.delete(`/v1/routes/${enc(id)}`),
 
   // Estadísticas
   stats: (year: number | null) => http.get<UserStats>(`/v1/me/stats?year=${year ?? "all"}`),

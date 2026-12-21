@@ -1,36 +1,74 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { ArrowLeft, Pause, Play, RotateCcw, Share2 } from "lucide-react";
 import { api } from "../api/api";
-import type { ActivityDetail } from "../api/types";
+import type { ActivityDetail, PlannedRouteDetail } from "../api/types";
 import { ErrorBox, Loading, Segmented } from "../design/components";
 import { ReplayDirector, type ReplayTimeline } from "../kit/replay/director";
 import { sportTitle } from "../kit/sport";
-import { fmtDate } from "../lib/format";
+import { fmtDate, fmtDuration } from "../lib/format";
+import { routeEstimate, timed } from "../kit/routeEstimate";
+import { defaultDeparture, plannedPoints } from "../lib/planned";
 import { segmentsFrom } from "../lib/track";
 import { useAsync } from "../lib/useAsync";
 import { isStandard } from "../map/mapLook";
 import { mapLook } from "../map/mapLook";
 import { TerrainMap } from "../map/TerrainMap";
 import { preloadViews, ReplayScene, replayStats } from "../replay/scene";
-import { ShareVideoDialog } from "../replay/ShareVideo";
+import { ShareVideoDialog, type FlightSource } from "../replay/ShareVideo";
 
 /** El vuelo 3D de una salida (como `ActivityReplayView`). */
 export function ReplayPage() {
   const { id = "" } = useParams();
   const detail = useAsync(() => api.activity(id), [id]);
+  const source = useMemo(() => (detail.data ? activitySource(detail.data) : null), [detail.data]);
   if (detail.loading && !detail.data) return <Loading />;
   if (detail.error) return <div className="page"><ErrorBox error={detail.error} retry={detail.reload} /></div>;
-  return <ReplayView detail={detail.data!} />;
+  return <ReplayView source={source!} />;
+}
+
+/** El vuelo de una ruta por hacer: para verla antes de ir. */
+export function PlannedReplayPage() {
+  const { id = "" } = useParams();
+  const [params] = useSearchParams();
+  const departure = Number(params.get("salida")) || defaultDeparture();
+  const detail = useAsync(() => api.plannedRoute(id), [id]);
+  const source = useMemo(() => (detail.data ? plannedSource(detail.data, departure) : null), [detail.data, departure]);
+  if (detail.loading && !detail.data) return <Loading />;
+  if (detail.error) return <div className="page"><ErrorBox error={detail.error} retry={detail.reload} /></div>;
+  return <ReplayView source={source!} />;
+}
+
+function activitySource(d: ActivityDetail): FlightSource {
+  return {
+    title: d.activity.title ?? sportTitle(d.activity.sportType),
+    date: fmtDate(d.activity.startAt),
+    track: segmentsFrom(d.track, d.activity.startAt).flat(),
+    peaks: d.ascents.map((a) => a.peak),
+    startAt: d.activity.startAt,
+    durationS: d.activity.durationS,
+  };
+}
+
+/** Con las horas MIDE desde la salida elegida: la luz del vuelo es la de ese día a esa hora. */
+function plannedSource(d: PlannedRouteDetail, departure: number): FlightSource {
+  const points = plannedPoints(d);
+  const duration = routeEstimate(points).duration;
+  return {
+    title: d.route.title ?? "Ruta por hacer",
+    date: `Por hacer · unas ${fmtDuration(duration)}`,
+    track: timed(points, departure),
+    peaks: d.route.peaks,
+    startAt: departure,
+    durationS: duration,
+  };
 }
 
 type Speed = "0.6" | "1" | "1.5";
 
-function ReplayView({ detail }: { detail: ActivityDetail }) {
+function ReplayView({ source }: { source: FlightSource }) {
   const navigate = useNavigate();
-  const { activity, ascents } = detail;
-  const track = useMemo(() => segmentsFrom(detail.track, activity.startAt).flat(), [detail.track, activity.startAt]);
-  const peaks = useMemo(() => ascents.map((a) => a.peak), [ascents]);
+  const { track, peaks } = source;
 
   const scene = useRef<ReplayScene | null>(null);
   const timeline = useRef<ReplayTimeline | null>(null);
@@ -115,7 +153,7 @@ function ReplayView({ detail }: { detail: ActivityDetail }) {
     setPhase("loading");
     setPreload(0);
     try {
-      const s = new ReplayScene(map, track, peaks, activity.startAt, activity.durationS, isStandard(mapLook.get().kind));
+      const s = new ReplayScene(map, track, peaks, source.startAt, source.durationS, isStandard(mapLook.get().kind));
       s.setup();
       scene.current = s;
       restart();
@@ -140,8 +178,8 @@ function ReplayView({ detail }: { detail: ActivityDetail }) {
           <ArrowLeft size={16} /> Volver
         </button>
         <div className="replay-title">
-          <b>{activity.title ?? sportTitle(activity.sportType)}</b>
-          <span>{fmtDate(activity.startAt)}</span>
+          <b>{source.title}</b>
+          <span>{source.date}</span>
         </div>
         {stats && (
           <div className="replay-stats num">
@@ -232,7 +270,7 @@ function ReplayView({ detail }: { detail: ActivityDetail }) {
           </button>
         </footer>
       )}
-      {sharing && <ShareVideoDialog detail={detail} track={track} peaks={peaks} speed={Number(speed)} onClose={() => setSharing(false)} />}
+      {sharing && <ShareVideoDialog source={source} speed={Number(speed)} onClose={() => setSharing(false)} />}
     </div>
   );
 }

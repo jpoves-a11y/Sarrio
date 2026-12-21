@@ -130,6 +130,7 @@ export function summarize(items: ItemResult[]) {
     existing: items.filter((i) => i.status === "existing").length,
     notMountain: items.filter((i) => i.status === "notMountain").length,
     failed: items.filter((i) => i.status === "failed").length,
+    planned: items.filter((i) => i.status === "planned").length,
     ascents: created.reduce((s, i) => s + i.ascents.length, 0),
     peaks: [...peaks.values()].sort((a, b) => (b.peak.ele ?? 0) - (a.peak.ele ?? 0)),
     badges: [...badges.values()],

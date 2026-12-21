@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router";
-import { MountainSnow, Plus } from "lucide-react";
+import { Link, useSearchParams } from "react-router";
+import { FileUp, MountainSnow, Plus, Route as RouteIcon, Sparkles } from "lucide-react";
 import { api } from "../api/api";
-import type { Activity, Ascent, Library, PeakRef } from "../api/types";
+import type { Activity, Ascent, Library, PeakRef, PlannedRoute } from "../api/types";
 import { ActivityRow } from "../design/ActivityRow";
 import { EmptyState, ErrorBox, Loading, PageHead, SectionHeader, Segmented, stagger } from "../design/components";
-import { fmtDateShort, fmtInt, fmtMeters, plural } from "../lib/format";
+import { fmtDateShort, fmtDuration, fmtInt, fmtKm, fmtMeters, plural } from "../lib/format";
+import { mide } from "../kit/routeEstimate";
+import { sportTitle } from "../kit/sport";
 import { useAsync } from "../lib/useAsync";
 import { TerrainMap } from "../map/TerrainMap";
 import { mapboxgl } from "../map/mapbox";
@@ -56,19 +58,44 @@ function shelves(entries: PeakEntry[], grouping: Grouping): { title: string; pea
   return out.sort((a, b) => (a.title === "Otras zonas" ? 1 : b.title === "Otras zonas" ? -1 : b.peaks.length - a.peaks.length));
 }
 
+type Tab = "peaks" | "activities" | "planned";
+const TAB_PARAM: Record<Tab, string> = { peaks: "picos", activities: "actividades", planned: "por-hacer" };
+
 export function Summits() {
   const library = useAsync(() => api.library(), []);
   const stats = useAsync(() => api.stats(null), []);
-  const [tab, setTab] = useState<"peaks" | "activities">("peaks");
+  const [params, setParams] = useSearchParams();
+  const tab = ((Object.keys(TAB_PARAM) as Tab[]).find((t) => TAB_PARAM[t] === params.get("ver")) ?? "peaks") as Tab;
+  const setTab = (t: Tab) => setParams(t === "peaks" ? {} : { ver: TAB_PARAM[t] }, { replace: true });
 
   if (library.loading && !library.data) return <Loading />;
   if (library.error) return <div className="page"><ErrorBox error={library.error} retry={library.reload} /></div>;
   const data = library.data!;
+  const tabs = (
+    <Segmented
+      value={tab}
+      onChange={setTab}
+      options={[
+        { value: "peaks", label: "Tus picos" },
+        { value: "activities", label: "Actividades" },
+        { value: "planned", label: "Por hacer" },
+      ]}
+    />
+  );
+
+  if (tab === "planned") {
+    return (
+      <div className="page">
+        <PageHead title="Cumbres" actions={tabs} />
+        <PlannedList climbed={new Set(data.ascents.map((a) => a.peak.id))} />
+      </div>
+    );
+  }
 
   if (data.ascents.length === 0) {
     return (
       <div className="page">
-        <PageHead title="Cumbres" />
+        <PageHead title="Cumbres" actions={tabs} />
         <EmptyState
           icon={MountainSnow}
           title="Tu biblioteca de cumbres"
@@ -85,19 +112,7 @@ export function Summits() {
 
   return (
     <div className="page">
-      <PageHead
-        title="Cumbres"
-        actions={
-          <Segmented
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: "peaks", label: "Tus picos" },
-              { value: "activities", label: "Actividades" },
-            ]}
-          />
-        }
-      />
+      <PageHead title="Cumbres" actions={tabs} />
       {data.summary.highestPeak && <SummitHero library={data} gain={stats.data?.totals.gain ?? null} />}
       {tab === "peaks" ? <PeakShelves ascents={data.ascents} /> : <ActivityList />}
     </div>
@@ -257,5 +272,84 @@ export function ActivityList({ onlySummits = false }: { onlySummits?: boolean })
         </div>
       )}
     </section>
+  );
+}
+
+/** Las rutas por hacer (como `PlannedRoutesSection`): las cimas nuevas para ti, en acento. */
+function PlannedList({ climbed }: { climbed: Set<number> }) {
+  const routes = useAsync(() => api.plannedRoutes(), []);
+  if (routes.loading && !routes.data) return <Loading />;
+  if (routes.error) return <ErrorBox error={routes.error} retry={routes.reload} />;
+  const list = routes.data!;
+  const actions = (
+    <>
+      <Link to="/disenar" className="btn primary small">
+        <RouteIcon size={15} /> Diseñar una ruta
+      </Link>
+      <Link to="/anadir" className="btn secondary small">
+        <FileUp size={15} /> Traer un GPX
+      </Link>
+    </>
+  );
+  if (!list.length) {
+    return (
+      <EmptyState
+        icon={RouteIcon}
+        title="Rutas por hacer"
+        message="Diseña una ruta por los senderos o trae el GPX de una que quieras hacer. Aquí verás su tiempo, sus cimas y el vuelo en 3D."
+        action={<div className="row-actions">{actions}</div>}
+      />
+    );
+  }
+  return (
+    <section>
+      <SectionHeader title="Por hacer" trailing={<div className="row-actions">{actions}</div>} />
+      <div className="grid auto wide">
+        {list.map((r, i) => (
+          <PlannedCard key={r.id} route={r} climbed={climbed} index={i} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function PlannedCard({ route, climbed, index }: { route: PlannedRoute; climbed: Set<number>; index: number }) {
+  const duration = mide(route.distanceM ?? 0, route.elevGainM ?? 0, route.elevLossM ?? route.elevGainM ?? 0);
+  return (
+    <Link to={`/ruta/${route.id}`} className="card boxed planned-card pressable appear" style={stagger(index)}>
+      <div className="planned-card-head">
+        <div className="title">{route.title ?? "Ruta por hacer"}</div>
+        {route.origin === "designed" && <span className="chip accent">Diseñada</span>}
+      </div>
+      <div className="meta muted">
+        {sportTitle(route.sportType)} · unas {fmtDuration(duration)}
+      </div>
+      <div className="planned-figures num">
+        <div>
+          <b>{fmtKm(route.distanceM ?? 0)}</b>
+          <span>km</span>
+        </div>
+        <div>
+          <b>{fmtInt(route.elevGainM ?? 0)}</b>
+          <span>m+</span>
+        </div>
+        <div>
+          <b>{route.peaks.length}</b>
+          <span>{route.peaks.length === 1 ? "cima" : "cimas"}</span>
+        </div>
+      </div>
+      {route.peaks.length > 0 && (
+        <div className="peak-chips">
+          {route.peaks.map((p) => {
+            const isNew = !climbed.has(p.id);
+            return (
+              <span key={p.id} className={`chip${isNew ? " solid" : ""}`}>
+                {isNew && <Sparkles size={11} />} {p.nameEs ?? p.name}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </Link>
   );
 }

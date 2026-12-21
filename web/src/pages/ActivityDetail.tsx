@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Lock, Globe, Users, Pencil, Trash2, MountainSnow, Play } from "lucide-react";
+import { ArrowLeft, Lock, Globe, Users, Pencil, Trash2, MountainSnow, Play, Download } from "lucide-react";
 import { api } from "../api/api";
 import type { ActivityDetail, Visibility } from "../api/types";
 import { useSession } from "../auth/session";
@@ -14,6 +14,7 @@ import { segmentsFrom } from "../lib/track";
 import { useAsync } from "../lib/useAsync";
 import { RouteMap } from "../map/RouteMap";
 import { pointDistance } from "../kit/geo";
+import { downloadText, slug, toGPX } from "../kit/gpxExport";
 
 export const VISIBILITY: Record<Visibility, { label: string; icon: typeof Lock }> = {
   private: { label: "Solo yo", icon: Lock },
@@ -75,6 +76,18 @@ function ActivityView({ detail, onChange }: { detail: ActivityDetail; onChange: 
             <Link to={`/actividad/${activity.id}/vuelo`} className="btn primary small">
               <Play size={15} /> Ver en 3D
             </Link>
+          )}
+          {mine && points.length >= 2 && (
+            <button
+              className="btn secondary small"
+              onClick={() => {
+                const name = activity.title ?? sportTitle(activity.sportType);
+                downloadText(toGPX({ name, segments, type: activity.sportType, withTimes: true }), `${slug(name)}.gpx`);
+                showToast("GPX descargado");
+              }}
+            >
+              <Download size={15} /> GPX
+            </button>
           )}
           {mine && (
             <>

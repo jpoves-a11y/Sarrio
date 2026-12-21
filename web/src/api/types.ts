@@ -1,3 +1,4 @@
+import type { RouteStats } from "../kit/trails/labels";
 /** Tipos de la API: los mismos que los modelos de la app (`ios/Sarrio/Core/Models`). Fechas en ms. */
 
 export type Visibility = "private" | "friends" | "public";
@@ -297,4 +298,27 @@ export interface PrivacyZone {
 export interface PeakPack {
   cell: string;
   peaks: PeakRef[];
+}
+
+/** Una ruta por hacer (`/v1/routes`): un GPX importado o una ruta diseñada en Sarrio. */
+export interface PlannedRoute {
+  id: string;
+  title: string | null;
+  sportType: string;
+  origin: "file" | "designed";
+  distanceM: number | null;
+  elevGainM: number | null;
+  elevLossM: number | null;
+  bbox: { minLat: number; minLon: number; maxLat: number; maxLon: number } | null;
+  peaks: PeakRef[];
+  createdAt: number;
+  updatedAt: number | null;
+  waypoints?: unknown[] | null;
+  stats?: RouteStats | null;
+}
+
+export interface PlannedRouteDetail {
+  route: PlannedRoute;
+  /** `[[lat, lon, ele?]]` por segmento. */
+  track: TrackJSON;
 }

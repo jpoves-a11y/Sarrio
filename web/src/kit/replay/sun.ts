@@ -44,3 +44,36 @@ export function lightPreset(point: GeoPoint, date: number): "day" | "night" | "d
   if (now < -6) return "night";
   return sunElevation(point, date + 600_000) > now ? "dawn" : "dusk";
 }
+
+/** Altura del centro del sol en la salida y la puesta oficiales (refracción y radio del disco). */
+const HORIZON = -0.833;
+
+/**
+ * La puesta de sol del día de `day` en ese punto (`null` en el sol de medianoche o la noche
+ * polar). `offsetMinutes` es el huso del día (por defecto, el del navegador).
+ */
+export function sunset(point: GeoPoint, day: number, offsetMinutes = -new Date(day).getTimezoneOffset()): number | null {
+  return crossing(point, day, offsetMinutes, 12, false);
+}
+
+/** La salida del sol de ese día en ese punto. */
+export function sunrise(point: GeoPoint, day: number, offsetMinutes = -new Date(day).getTimezoneOffset()): number | null {
+  return crossing(point, day, offsetMinutes, 0, true);
+}
+
+/** Busca en pasos de 10 min durante 14 h desde la hora local y afina al minuto (como la app). */
+function crossing(point: GeoPoint, day: number, offsetMinutes: number, fromHour: number, rising: boolean): number | null {
+  const local = new Date(day + offsetMinutes * 60_000);
+  const start = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), fromHour) - offsetMinutes * 60_000;
+  const above = (t: number) => sunElevation(point, t) > HORIZON;
+  const end = start + 14 * 3_600_000;
+  for (let t = start; t < end; t += 600_000) {
+    const next = t + 600_000;
+    if (above(t) !== above(next) && above(next) === rising) {
+      let fine = t;
+      while (fine < next && above(fine) !== rising) fine += 60_000;
+      return fine;
+    }
+  }
+  return null;
+}

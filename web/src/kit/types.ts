@@ -19,11 +19,26 @@ export type SportType =
   | "climbing"
   | "other";
 
+export type Sensor = "heartRate" | "cadence" | "power" | "temperature";
+
+/** Lo que un archivo cuenta de sí mismo (como `TrackClues`): para saber si es una salida o una ruta para hacer. */
+export interface TrackClues {
+  /** La app o web que lo creó (el `creator` del GPX, el autor del TCX). */
+  creator?: string;
+  links: string[];
+  sensors: Set<Sensor>;
+  /** `activity`: grabada (FIT, TCX); `course`: un recorrido para seguir (curso o ruta GPX). */
+  kind?: "activity" | "course";
+}
+
+export const emptyClues = (): TrackClues => ({ links: [], sensors: new Set() });
+
 /** Lo que se lee de un GPX, FIT o TCX (como `ParsedTrack`). */
 export interface ParsedTrack {
   name?: string;
   points: TrackPoint[];
   sport?: SportType;
+  clues?: TrackClues;
 }
 
 export interface Peak {

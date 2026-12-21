@@ -19,8 +19,10 @@ export function fmtKm(m: number | null | undefined): string {
 /** «5 h 12 min», «48 min». */
 export function fmtDuration(s: number | null | undefined): string {
   if (s == null || !Number.isFinite(s)) return "—";
-  const h = Math.floor(s / 3600);
-  const m = Math.round((s % 3600) / 60);
+  // Se redondea el total a minutos antes de partirlo: 59 min 50 s es «1 h», no «60 min»
+  const total = Math.round(s / 60);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
   if (h === 0) return `${m} min`;
   return m === 0 ? `${h} h` : `${h} h ${m} min`;
 }
@@ -28,9 +30,8 @@ export function fmtDuration(s: number | null | undefined): string {
 /** Horas y minutos para cifras: «5:12». */
 export function fmtHours(s: number | null | undefined): string {
   if (s == null) return "—";
-  const h = Math.floor(s / 3600);
-  const m = Math.round((s % 3600) / 60);
-  return `${h}:${String(m).padStart(2, "0")}`;
+  const total = Math.round(s / 60);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
 const dateLong = new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "long", year: "numeric" });

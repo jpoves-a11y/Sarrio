@@ -1,35 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Share2, Video } from "lucide-react";
-import type { ActivityDetail, PeakRef } from "../api/types";
+import type { PeakRef } from "../api/types";
 import { Dialog, ErrorBox } from "../design/components";
-import { sportTitle } from "../kit/sport";
 import type { TrackPoint } from "../kit/types";
-import { fmtDate, fmtInt } from "../lib/format";
+import { fmtInt } from "../lib/format";
 import { canEncodeMp4, renderReplayVideo, VIDEO_FORMATS, type VideoFormatId, type VideoProgress, type VideoResult } from "./video";
 
 /**
  * «Compartir en 3D»: elegir el formato, crear el vídeo (con su progreso y lo que falta) y, al
  * terminar, verlo, descargarlo o compartirlo (Web Share con el archivo, si el navegador lo deja).
  */
-export function ShareVideoDialog({
-  detail,
-  track,
-  peaks,
-  speed,
-  onClose,
-}: {
-  detail: ActivityDetail;
+export interface FlightSource {
+  title: string;
+  /** La fecha o lo que se ponga debajo del título (p. ej. «Ruta por hacer · 5 h 20 min»). */
+  date: string;
   track: TrackPoint[];
   peaks: PeakRef[];
-  speed: number;
-  onClose: () => void;
-}) {
+  /** Para la luz del sol (ms); `null` en las rutas por hacer: luz de día. */
+  startAt: number | null;
+  durationS: number | null;
+}
+
+export function ShareVideoDialog({ source, speed, onClose }: { source: FlightSource; speed: number; onClose: () => void }) {
   const [format, setFormat] = useState<VideoFormatId>("vertical");
   const [progress, setProgress] = useState<VideoProgress | null>(null);
   const [result, setResult] = useState<VideoResult | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const abort = useRef<AbortController | null>(null);
-  const title = detail.activity.title ?? sportTitle(detail.activity.sportType);
+  const title = source.title;
   const url = useMemo(() => (result ? URL.createObjectURL(result.blob) : null), [result]);
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
   useEffect(() => () => abort.current?.abort(), []);
@@ -47,11 +45,11 @@ export function ShareVideoDialog({
     try {
       const r = await renderReplayVideo({
         title,
-        date: fmtDate(detail.activity.startAt),
-        track,
-        peaks,
-        startAt: detail.activity.startAt,
-        durationS: detail.activity.durationS,
+        date: source.date,
+        track: source.track,
+        peaks: source.peaks,
+        startAt: source.startAt,
+        durationS: source.durationS,
         speed,
         format,
         signal: controller.signal,

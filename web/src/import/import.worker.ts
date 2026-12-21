@@ -7,6 +7,8 @@ import { uploadable } from "../kit/sport";
 import { activitySport, filesSource, NotStravaExport, readExport, readTrack, zipSource, type ExportActivity, type ExportSource } from "../kit/stravaExport";
 import { fingerprint, parseTrackFile } from "../kit/trackFile";
 import { startTime } from "../kit/types";
+import { plannedRouteBody } from "../kit/routeEstimate";
+import { readOrigin } from "../kit/trackOrigin";
 import { buildUpload } from "../kit/upload";
 import { ZipArchive, ZipError } from "../kit/zip";
 import type { ActivityWithAscents } from "../api/types";
@@ -31,12 +33,12 @@ ctx.onmessage = (e) => {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Sube una salida con reintentos; 400/413/422 la saltan (como la app), 401 corta. */
-async function upload(body: unknown, token: string): Promise<ActivityWithAscents | null> {
+/** Sube una salida (o una ruta por hacer) con reintentos; 400/413/422 la saltan (como la app), 401 corta. */
+async function upload<T = ActivityWithAscents>(body: unknown, token: string, path = "/v1/activities"): Promise<T | null> {
   for (let attempt = 0; ; attempt++) {
     let res: Response;
     try {
-      res = await fetch("/v1/activities", {
+      res = await fetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify(body),
@@ -46,7 +48,7 @@ async function upload(body: unknown, token: string): Promise<ActivityWithAscents
       await sleep(1000 * 3 ** attempt);
       continue;
     }
-    if (res.ok) return (await res.json()) as ActivityWithAscents;
+    if (res.ok) return (await res.json()) as T;
     if (res.status === 401) throw new Fatal("unauthorized", "Tu sesión ha caducado.");
     if ([400, 413, 422].includes(res.status)) return null;
     if (attempt >= 3) throw new Fatal("offline", `El servidor no responde (${res.status}).`);
@@ -54,15 +56,15 @@ async function upload(body: unknown, token: string): Promise<ActivityWithAscents
   }
 }
 
-async function open(input: ImportInput): Promise<{ source: ExportSource; activities: ExportActivity[]; isExport: boolean }> {
+async function open(input: ImportInput): Promise<{ source: ExportSource; activities: ExportActivity[]; isExport: boolean; intent: "done" | "planned" }> {
   if (input.kind === "zip") {
     const source = zipSource(await ZipArchive.open(input.file));
-    return { source, activities: await readExport(source), isExport: true };
+    return { source, activities: await readExport(source), isExport: true, intent: "done" };
   }
   const source = filesSource(input.files);
   // Una carpeta con activities.csv es una exportación; si no, archivos sueltos
   const isExport = input.files.some((f) => f.path === "activities.csv" || f.path.endsWith("/activities.csv"));
-  return { source, activities: await readExport(source), isExport };
+  return { source, activities: await readExport(source), isExport, intent: input.intent ?? "done" };
 }
 
 async function run(input: ImportInput, token: string) {
@@ -77,7 +79,7 @@ async function run(input: ImportInput, token: string) {
     else post({ type: "error", kind: "other", message: (err as Error).message });
     return;
   }
-  const { source, activities, isExport } = opened;
+  const { source, activities, isExport, intent } = opened;
   post({ type: "begin", total: activities.length, isExport });
   const peaks = new PeakStore();
 
@@ -95,7 +97,19 @@ async function run(input: ImportInput, token: string) {
         const parsed = parseTrackFile(data, format);
         result.title = activity.name ?? parsed.name ?? fileName;
         result.date = startTime(parsed) ?? null;
-        if (parsed.points.length >= 2) {
+        // Archivos sueltos: ¿salida hecha o ruta para hacer? (como `TrackOrigin` en la app)
+        const planned = !isExport && parsed.points.length >= 2 && (intent === "planned" || readOrigin(parsed).verdict === "planned");
+        if (planned) {
+          const summits = detectSummits(parsed.points, await peaks.candidates(parsed.points));
+          const body = plannedRouteBody(parsed, summits, { externalId: `file:${fingerprint(data)}`, title: parsed.name ?? fileName });
+          const response = await upload<{ route: { id: string; title: string | null; sportType: string; peaks: ItemResult["ascents"][number]["peak"][] }; created: boolean }>(body, token, "/v1/routes");
+          if (response) {
+            result.status = "planned";
+            result.routeId = response.route.id;
+            result.title = response.route.title ?? result.title;
+            result.sport = response.route.sportType as ItemResult["sport"];
+          }
+        } else if (parsed.points.length >= 2) {
           // De una exportación, solo salidas de montaña; los archivos sueltos se suben todos
           const sport = isExport
             ? uploadable(stravaSport && stravaSport !== "other" ? stravaSport : parsed.sport, parsed.points)

@@ -638,3 +638,48 @@ section + section { margin-top: var(--s-xl); }
 .share-preview.vertical { height: min(60vh, 560px); }
 .share-preview.square { width: min(100%, 420px); }
 .share-preview.landscape { width: 100%; }
+.planned-drop { display: flex; align-items: center; gap: 14px; margin-top: 14px; padding: 16px 18px; border-radius: var(--r-card); border: 1px dashed color-mix(in srgb, var(--text-2) 35%, transparent); transition: border-color 0.2s, background 0.2s; }
+.planned-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.planned-drop .grow { flex: 1; min-width: 0; }
+.planned-drop p { font-size: 13px; }
+
+/* ---------- Rutas por hacer ---------- */
+
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.grid.auto.wide { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.planned-card { display: flex; flex-direction: column; gap: 4px; color: inherit; }
+.planned-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.planned-card .title { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
+.planned-card .meta { font-size: 13px; }
+.planned-figures { display: flex; gap: 22px; margin: 8px 0 4px; }
+.planned-figures div, .detail-figures div { display: flex; flex-direction: column; }
+.planned-figures b { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.planned-figures span, .detail-figures span { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
+.peak-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.peak-chips .chip { font-weight: 600; color: var(--text); white-space: normal; }
+.chip.solid { background: var(--accent); color: #fff !important; }
+.detail-head .eyebrow.accent { font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
+.new-peaks { display: flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 600; font-size: 14px; margin-top: 4px; }
+.detail-figures { display: flex; gap: 28px; margin: 12px 0 6px; flex-wrap: wrap; }
+.detail-figures b { font-size: 28px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.1; }
+.detail-figures.small b { font-size: 18px; }
+.day-card { padding: 18px 20px !important; }
+.day-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.day-head .section-header { margin: 0; flex: 1; }
+.day-head .input { width: auto; font-variant-numeric: tabular-nums; }
+.day-note { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 8px; }
+.day-note.accent { font-weight: 600; }
+.phone-hint { display: flex; gap: 12px; align-items: flex-start; margin-top: var(--s-l); font-size: 14px; }
+.phone-hint svg { flex: none; margin-top: 2px; }
+.route-stats .warnings { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.route-stats .warnings li { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; font-weight: 500; }
+.route-stats .warnings svg { flex: none; margin-top: 2px; }
+.breakdown { margin: 14px 0 6px; }
+.breakdown-title { font-size: 13px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+.breakdown-bar { display: flex; gap: 1px; height: 10px; border-radius: 3px; overflow: hidden; }
+.breakdown-bar span { min-width: 2px; }
+.breakdown-legend { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
+.breakdown-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.breakdown-row .swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.breakdown-row .grow { flex: 1; min-width: 0; }
+.breakdown-row b { width: 44px; text-align: right; }

@@ -1,6 +1,6 @@
 import { useRef, useState, type DragEvent } from "react";
 import { Link } from "react-router";
-import { ArrowUpRight, Check, FileArchive, FileUp, FolderOpen, Lock, Mail, MountainSnow, UserRound } from "lucide-react";
+import { ArrowUpRight, Check, FileArchive, FileUp, FolderOpen, Lock, Mail, MountainSnow, Route, UserRound } from "lucide-react";
 import { PageHead, SectionHeader, stagger } from "../design/components";
 import { fmtDateShort, fmtInt, fmtMeters, plural } from "../lib/format";
 import { sportTitle } from "../kit/sport";
@@ -116,6 +116,7 @@ export function AddRoutes() {
 
         <section>
           {state.phase === "idle" || state.phase === "error" ? (
+            <>
             <div
               className={`dropzone ${dragging ? "over" : ""}`}
               onDragOver={(e) => {
@@ -150,6 +151,8 @@ export function AddRoutes() {
                 onChange={(e) => onPick(e.target.files, true)}
               />
             </div>
+            <PlannedDrop onFiles={(files) => begin({ kind: "files", files, intent: "planned" }, plural(files.length, "ruta para hacer", "rutas para hacer"))} />
+            </>
           ) : (
             <ImportProgress />
           )}
@@ -209,10 +212,17 @@ function ImportProgress() {
           <div className="label">Ya estaban</div>
           <div className="value">{fmtInt(sum.existing)}</div>
         </div>
-        <div className="stat">
-          <div className="label">No de montaña</div>
-          <div className="value">{fmtInt(sum.notMountain)}</div>
-        </div>
+        {sum.planned > 0 ? (
+          <div className="stat">
+            <div className="label">Por hacer</div>
+            <div className="value">{fmtInt(sum.planned)}</div>
+          </div>
+        ) : (
+          <div className="stat">
+            <div className="label">No de montaña</div>
+            <div className="value">{fmtInt(sum.notMountain)}</div>
+          </div>
+        )}
       </div>
 
       {sum.peaks.length > 0 && (
@@ -252,6 +262,11 @@ function ImportProgress() {
             <Link to="/cumbres" className="btn primary">
               <Check /> Ver mis cumbres
             </Link>
+            {sum.planned > 0 && (
+              <Link to="/cumbres?ver=por-hacer" className="btn secondary">
+                Ver Por hacer
+              </Link>
+            )}
             <button className="btn secondary" onClick={() => importStore.reset()}>
               Importar otro
             </button>
@@ -283,4 +298,42 @@ function ImportProgress() {
   );
 }
 
-const STATUS = { new: "Nueva", existing: "Ya estaba", notMountain: "No es de montaña", failed: "Sin ruta" } as const;
+const STATUS = { new: "Nueva", existing: "Ya estaba", notMountain: "No es de montaña", failed: "Sin ruta", planned: "Por hacer" } as const;
+
+/**
+ * Rutas para hacer (GPX de Wikiloc, Komoot, un planificador…): van a Por hacer, con su tiempo MIDE
+ * y las cimas por las que pasan.
+ */
+function PlannedDrop({ onFiles }: { onFiles: (files: { path: string; file: File }[]) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const pick = (list: File[]) => {
+    const files = list.filter((f) => isTrackFile(f.name)).map((file) => ({ path: file.name, file }));
+    if (files.length) onFiles(files);
+  };
+  return (
+    <div
+      className={`planned-drop ${over ? "over" : ""}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        pick([...e.dataTransfer.files]);
+      }}
+    >
+      <Route size={22} strokeWidth={1.4} className="accent" />
+      <div className="grow">
+        <b>¿Rutas para hacer?</b>
+        <p className="muted">Suelta aquí GPX de Wikiloc, Komoot u otra app y se guardan en Por hacer, con su tiempo y sus cimas.</p>
+      </div>
+      <button className="btn secondary small" onClick={() => input.current?.click()}>
+        Elegir
+      </button>
+      <input ref={input} type="file" multiple accept=".gpx,.fit,.tcx" hidden onChange={(e) => pick([...(e.target.files ?? [])])} />
+    </div>
+  );
+}

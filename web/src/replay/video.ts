@@ -48,7 +48,7 @@ export interface VideoInput {
   date: string;
   track: TrackPoint[];
   peaks: PeakRef[];
-  startAt: number;
+  startAt: number | null;
   durationS: number | null;
   speed: number;
   format: VideoFormatId;
@@ -83,6 +83,8 @@ export async function renderReplayVideo(input: VideoInput): Promise<VideoResult>
     antialias: true,
     attributionControl: false,
     fadeDuration: 0,
+    // Las teselas precargadas de todo el vuelo tienen que caber en la caché
+    maxTileCacheSize: 4000,
     center: [input.track[0]!.lon, input.track[0]!.lat],
     zoom: 10,
   });

@@ -1,5 +1,5 @@
 import { localName, parseISODate, sax } from "./xml";
-import { TrackParseError, type ParsedTrack, type TrackPoint } from "./types";
+import { emptyClues, TrackParseError, type ParsedTrack, type TrackPoint } from "./types";
 
 /** GPX 1.0/1.1: `trkpt` y, si no hay, `rtept` (como `GPXParser.swift`). */
 export function parseGPX(xml: string): ParsedTrack {
@@ -10,6 +10,7 @@ export function parseGPX(xml: string): ParsedTrack {
   let text = "";
   let name: string | undefined;
   let inTrackOrMetadata = false;
+  const clues = emptyClues();
 
   try {
     sax(xml, {
@@ -25,7 +26,14 @@ export function parseGPX(xml: string): ParsedTrack {
           }
         } else if (tag === "trk" || tag === "metadata") {
           inTrackOrMetadata = true;
-        }
+        } else if (tag === "gpx") {
+          if (attrs.creator) clues.creator = attrs.creator;
+        } else if (tag === "link") {
+          if (attrs.href) clues.links.push(attrs.href);
+        } else if (tag === "hr" || tag === "heartrate") clues.sensors.add("heartRate");
+        else if (tag === "cad" || tag === "cadence") clues.sensors.add("cadence");
+        else if (tag === "power" || tag === "PowerInWatts" || tag === "watts") clues.sensors.add("power");
+        else if (tag === "atemp" || tag === "wtemp" || tag === "temp" || tag === "temperature") clues.sensors.add("temperature");
       },
       text(v) {
         text += v;
@@ -60,5 +68,7 @@ export function parseGPX(xml: string): ParsedTrack {
   const pts = points.length ? points : routePoints;
   if (!pts.length) throw new TrackParseError("noPoints");
   for (const p of pts) if (p.time === undefined) delete p.time;
-  return { name, points: pts };
+  // Solo una ruta (`rte`), sin track: un recorrido para seguir
+  if (!points.length) clues.kind = "course";
+  return { name, points: pts, clues };
 }

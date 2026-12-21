@@ -31,8 +31,8 @@ export class ReplayScene {
     readonly map: mapboxgl.Map,
     track: TrackPoint[],
     peaks: PeakRef[],
-    /** Para la luz: la hora de salida y lo que duró (ms y s). */
-    private readonly startAt: number,
+    /** Para la luz: la hora de salida y lo que duró (ms y s). Sin hora (rutas por hacer), de día. */
+    private readonly startAt: number | null,
     private readonly durationS: number | null,
     private readonly standardStyle: boolean,
   ) {
@@ -149,8 +149,7 @@ export class ReplayScene {
     }
 
     if (this.standardStyle) {
-      const at = this.startAt + (this.durationS ?? 0) * 1000 * Math.min(1, fraction);
-      const preset = lightPreset(this.plan.coordinate(frame.run), at);
+      const preset = this.startAt == null ? "day" : lightPreset(this.plan.coordinate(frame.run), this.startAt + (this.durationS ?? 0) * 1000 * Math.min(1, fraction));
       if (preset !== this.lastPreset) {
         this.lastPreset = preset;
         try {
@@ -271,12 +270,20 @@ export function waitForTiles(map: mapboxgl.Map, timeout = 2500): Promise<void> {
   });
 }
 
-/** Precarga las vistas por las que pasará la cámara (`onProgress` de 0 a 1). */
+/**
+ * Precarga las vistas por las que pasará la cámara (`onProgress` de 0 a 1): pide en paralelo las
+ * teselas de cada vista sin moverse ni dibujar (`preloadOnly` de Mapbox), por tandas, y espera a
+ * que lleguen. Mucho más rápido que ir de vista en vista dibujándolas.
+ */
 export async function preloadViews(map: mapboxgl.Map, cameras: ReplayCamera[], onProgress: (f: number) => void, isCancelled: () => boolean = () => false) {
-  for (let i = 0; i < cameras.length; i++) {
+  const batch = 12;
+  for (let i = 0; i < cameras.length; i += batch) {
     if (isCancelled()) return;
-    map.jumpTo(cameraOptions(map, cameras[i]!));
-    await waitForTiles(map, 3000);
-    onProgress((i + 1) / cameras.length);
+    for (const camera of cameras.slice(i, i + batch)) {
+      // `jumpTo` con `preloadOnly` (con `easeTo` y duración 0, Mapbox divide 0/0 y se cuelga)
+      map.jumpTo({ ...cameraOptions(map, camera), preloadOnly: true } as mapboxgl.CameraOptions);
+    }
+    await waitForTiles(map, 8000);
+    onProgress(Math.min(1, (i + batch) / cameras.length));
   }
 }
