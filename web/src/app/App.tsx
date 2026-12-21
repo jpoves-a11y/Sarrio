@@ -1,20 +1,21 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
+import { Loading } from "../design/components";
 import { useSession } from "../auth/session";
 import { Shell } from "./Shell";
-import { Login } from "../pages/Login";
-import { Summits } from "../pages/Summits";
-import { AddRoutes } from "../pages/AddRoutes";
-import { ActivityDetailPage } from "../pages/ActivityDetail";
-import { PeakDetail } from "../pages/PeakDetail";
-import { Friends } from "../pages/Friends";
-import { GlobePage } from "../pages/Globe";
-import { Achievements } from "../pages/Achievements";
-import { ChallengeDetailPage } from "../pages/ChallengeDetail";
-import { Profile } from "../pages/Profile";
-import { UserProfilePage } from "../pages/UserProfile";
-import { Notifications } from "../pages/Notifications";
-import { SettingsPage } from "../pages/Settings";
+const Login = lazy(() => import("../pages/Login").then((m) => ({ default: m.Login })));
+const Summits = lazy(() => import("../pages/Summits").then((m) => ({ default: m.Summits })));
+const AddRoutes = lazy(() => import("../pages/AddRoutes").then((m) => ({ default: m.AddRoutes })));
+const ActivityDetailPage = lazy(() => import("../pages/ActivityDetail").then((m) => ({ default: m.ActivityDetailPage })));
+const PeakDetail = lazy(() => import("../pages/PeakDetail").then((m) => ({ default: m.PeakDetail })));
+const Friends = lazy(() => import("../pages/Friends").then((m) => ({ default: m.Friends })));
+const GlobePage = lazy(() => import("../pages/Globe").then((m) => ({ default: m.GlobePage })));
+const Achievements = lazy(() => import("../pages/Achievements").then((m) => ({ default: m.Achievements })));
+const ChallengeDetailPage = lazy(() => import("../pages/ChallengeDetail").then((m) => ({ default: m.ChallengeDetailPage })));
+const Profile = lazy(() => import("../pages/Profile").then((m) => ({ default: m.Profile })));
+const UserProfilePage = lazy(() => import("../pages/UserProfile").then((m) => ({ default: m.UserProfilePage })));
+const Notifications = lazy(() => import("../pages/Notifications").then((m) => ({ default: m.Notifications })));
+const SettingsPage = lazy(() => import("../pages/Settings").then((m) => ({ default: m.SettingsPage })));
 
 function RequireSession({ children }: { children: ReactNode }) {
   const { token } = useSession();
@@ -27,6 +28,7 @@ export function App() {
   const { token } = useSession();
   return (
     <BrowserRouter>
+      <Suspense fallback={<Loading />}>
       <Routes>
         <Route path="/entrar" element={token ? <Navigate to="/cumbres" replace /> : <Login />} />
         <Route
@@ -52,6 +54,7 @@ export function App() {
           <Route path="*" element={<Navigate to="/cumbres" replace />} />
         </Route>
       </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
+import { Suspense } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { Bell, Globe, Medal, MountainSnow, Plus, Settings, Users } from "lucide-react";
 import { api } from "../api/api";
 import { useSession } from "../auth/session";
-import { Avatar } from "../design/components";
+import { Avatar, Loading } from "../design/components";
 import type { BadgeCounts } from "../api/types";
 import { useImport } from "../import/importStore";
+
+const COUNTS_EVENT = "sarrio:counts";
+/** Que la barra lateral vuelva a pedir las novedades (al leer los avisos o abrir Amigos). */
+export const refreshCounts = () => window.dispatchEvent(new Event(COUNTS_EVENT));
 
 /** Barra lateral con las mismas pestañas que la app: Cumbres, Amigos, Globo, Logros y Perfil. */
 export function Shell() {
@@ -19,9 +24,11 @@ export function Shell() {
     const load = () => api.badgeCounts().then((c) => alive && setCounts(c), () => undefined);
     load();
     const t = setInterval(load, 60_000);
+    window.addEventListener(COUNTS_EVENT, load);
     return () => {
       alive = false;
       clearInterval(t);
+      window.removeEventListener(COUNTS_EVENT, load);
     };
   }, [location.pathname]);
 
@@ -72,7 +79,9 @@ export function Shell() {
         )}
       </aside>
       <main className="main">
-        <Outlet />
+        <Suspense fallback={<Loading />}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   );
