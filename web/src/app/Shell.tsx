@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { Suspense } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { Bell, Globe, Medal, MountainSnow, Plus, Settings, Users } from "lucide-react";
 import { api } from "../api/api";
 import { useSession } from "../auth/session";
 import { Avatar, Loading } from "../design/components";
 import type { BadgeCounts } from "../api/types";
 import { useImport } from "../import/importStore";
-import { PeakSearch } from "./PeakSearch";
+import { isSearchShortcut } from "./PeakSearch";
 
 const COUNTS_EVENT = "sarrio:counts";
 /** Que la barra lateral vuelva a pedir las novedades (al leer los avisos o abrir Amigos). */
@@ -17,7 +17,19 @@ export const refreshCounts = () => window.dispatchEvent(new Event(COUNTS_EVENT))
 export function Shell() {
   const { me } = useSession();
   const location = useLocation();
+  const navigate = useNavigate();
   const [counts, setCounts] = useState<BadgeCounts | null>(null);
+
+  // ⌘K / Ctrl+K: buscar un pico, en el Globo (como en la app)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isSearchShortcut(e)) return;
+      e.preventDefault();
+      navigate("/globo", { state: { search: Date.now() } });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navigate]);
 
   // Novedades de amigos y notificaciones, al cambiar de página y cada minuto
   useEffect(() => {
@@ -48,7 +60,6 @@ export function Shell() {
           <img className="mark" src="/brand/sarrio-mark.svg" alt="" />
           <img className="word" src="/brand/wordmark.png" alt="Sarrio" />
         </Link>
-        <PeakSearch />
         <nav className="nav">
           {nav.map(({ to, label, icon: Icon, count }) => (
             <NavLink key={to} to={to} className={({ isActive }) => (isActive ? "active" : "")}>

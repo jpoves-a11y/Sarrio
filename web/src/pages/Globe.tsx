@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { MountainSnow, X } from "lucide-react";
 import type { GeoJSONSource } from "mapbox-gl";
 import { api } from "../api/api";
@@ -9,6 +9,9 @@ import { useAsync } from "../lib/useAsync";
 import { ACCENT, mapboxgl } from "../map/mapbox";
 import { TerrainMap } from "../map/TerrainMap";
 import { peakEntries, type PeakEntry } from "./Summits";
+import { PeakSearch } from "../app/PeakSearch";
+import { peakMarkerElement } from "../map/RouteMap";
+import type { PeakRef } from "../api/types";
 
 /**
  * El globo con todas tus cimas (como `GlobeView`): la Tierra en 3D sobre el espacio, cimas
@@ -19,7 +22,10 @@ export function GlobePage() {
   const routes = useAsync(() => api.myRoutes().catch(() => []), []);
   const entries = useMemo(() => peakEntries(library.data?.ascents ?? []).sort((a, b) => (b.peak.ele ?? 0) - (a.peak.ele ?? 0)), [library.data]);
   const mapRef = useRef<mapboxgl.Map | null>(null);
+  const searchMarker = useRef<mapboxgl.Marker | null>(null);
   const [selected, setSelected] = useState<PeakEntry | null>(null);
+  // ⌘K desde cualquier página trae aquí con el buscador abierto
+  const focusSearch = (useLocation().state as { search?: number } | null)?.search;
 
   if ((library.loading && !library.data) || routes.loading) return <Loading />;
   if (library.error) return <div className="page"><ErrorBox error={library.error} retry={library.reload} /></div>;
@@ -27,6 +33,16 @@ export function GlobePage() {
   const fly = (e: PeakEntry) => {
     setSelected(e);
     mapRef.current?.flyTo({ center: [e.peak.lon, e.peak.lat], zoom: 13.4, pitch: 62, bearing: -20, duration: 4200, essential: true, curve: 1.6 });
+  };
+  /** Un pico del buscador: el tuyo si ya lo has subido; si no, marcado aparte. */
+  const flyToFound = (peak: PeakRef) => {
+    searchMarker.current?.remove();
+    searchMarker.current = null;
+    const mine = entries.find((e) => e.peak.id === peak.id);
+    if (!mine && mapRef.current) {
+      searchMarker.current = new mapboxgl.Marker({ element: peakMarkerElement(peak), anchor: "bottom" }).setLngLat([peak.lon, peak.lat]).addTo(mapRef.current);
+    }
+    fly(mine ?? { peak, ascents: [], first: 0, last: 0 });
   };
   const center: [number, number] = entries.length
     ? [entries.reduce((s, e) => s + e.peak.lon, 0) / entries.length, entries.reduce((s, e) => s + e.peak.lat, 0) / entries.length]
@@ -146,9 +162,19 @@ export function GlobePage() {
       />
 
       <aside className="globe-panel card floating">
+        <PeakSearch onPick={flyToFound} focusKey={focusSearch} />
         {selected ? (
           <div className="appear">
-            <button className="btn ghost small" style={{ float: "right" }} onClick={() => setSelected(null)} aria-label="Cerrar">
+            <button
+              className="btn ghost small"
+              style={{ float: "right" }}
+              onClick={() => {
+                setSelected(null);
+                searchMarker.current?.remove();
+                searchMarker.current = null;
+              }}
+              aria-label="Cerrar"
+            >
               <X size={16} />
             </button>
             <div className="eyebrow muted">{selected.peak.range ?? "Cima"}</div>
@@ -157,9 +183,11 @@ export function GlobePage() {
               {selected.peak.ele != null ? `${fmtMeters(selected.peak.ele)} m` : "—"}
             </div>
             <p className="muted" style={{ marginTop: 6 }}>
-              {plural(selected.ascents.length, "ascensión", "ascensiones")} · la última el {fmtDateShort(selected.last)}
+              {selected.ascents.length
+                ? `${plural(selected.ascents.length, "ascensión", "ascensiones")} · la última el ${fmtDateShort(selected.last)}`
+                : "Aún no la has subido."}
             </p>
-            <Link to={`/pico/${selected.peak.id}`} className="btn primary" style={{ marginTop: 14 }}>
+            <Link to={`/pico/${selected.peak.id}`} state={{ peak: selected.peak }} className="btn primary" style={{ marginTop: 14 }}>
               Ver la ficha
             </Link>
           </div>

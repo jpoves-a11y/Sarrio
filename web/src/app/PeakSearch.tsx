@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
 import { MountainSnow, Search } from "lucide-react";
 import { api } from "../api/api";
 import type { PeakRef } from "../api/types";
@@ -8,28 +7,25 @@ import { fmtMeters } from "../lib/format";
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /**
- * Buscar cualquier pico por su nombre (`GET /v1/peaks/search`, los más altos primero) y abrir su
- * ficha. Con ⌘K o Ctrl+K desde cualquier página.
+ * Buscar cualquier pico por su nombre (`GET /v1/peaks/search`, los más altos primero), dentro del
+ * Globo como en la app. ⌘K o Ctrl+K lleva al Globo con el buscador abierto (`Shell`).
  */
-export function PeakSearch() {
-  const navigate = useNavigate();
+/** ¿Es ⌘K / Ctrl+K? */
+export const isSearchShortcut = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k";
+
+export function PeakSearch({ onPick, focusKey }: { onPick: (peak: PeakRef) => void; focusKey?: unknown }) {
   const input = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
   const [results, setResults] = useState<PeakRef[]>([]);
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
 
+  // Al llegar con ⌘K (o pedirlo de nuevo), el cursor en el buscador
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        input.current?.focus();
-        input.current?.select();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    if (focusKey == null) return;
+    input.current?.focus();
+    input.current?.select();
+  }, [focusKey]);
 
   useEffect(() => {
     const query = q.trim();
@@ -58,7 +54,7 @@ export function PeakSearch() {
     setOpen(false);
     setQ("");
     input.current?.blur();
-    navigate(`/pico/${peak.id}`, { state: { peak } });
+    onPick(peak);
   };
 
   return (
