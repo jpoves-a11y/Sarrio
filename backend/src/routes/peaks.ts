@@ -52,3 +52,18 @@ peaksRoutes.get("/search", async (c) => {
   c.header("Cache-Control", "public, max-age=86400");
   return c.json({ peaks: rows });
 });
+
+/**
+ * Un pico por su id (el del nodo de OSM), para la ficha de cualquier pico aunque no lo hayas subido.
+ * Datos públicos: sin sesión y en caché del edge.
+ */
+peaksRoutes.get("/:id{[0-9]+}", async (c) => {
+  const row = await c.var.db
+    .select({ id: peaks.id, name: peaks.name, nameEs: peaks.nameEs, ele: peaks.ele, lat: peaks.lat, lon: peaks.lon, range: peaks.range, country: peaks.country, wikidata: peaks.wikidata })
+    .from(peaks)
+    .where(eq(peaks.id, Number(c.req.param("id"))))
+    .get();
+  if (!row) return c.json({ error: "not_found" }, 404);
+  c.header("Cache-Control", "public, max-age=86400");
+  return c.json({ peak: row });
+});

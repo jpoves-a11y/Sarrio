@@ -1,5 +1,7 @@
 import { enc, http, requestWithStatus } from "./client";
 import type {
+  Ascent,
+  NewBadge,
   ActivityDetail,
   ActivityPage,
   ActivityWithAscents,
@@ -47,6 +49,9 @@ export const api = {
   // Picos
   peaksVersion: () => http.get<{ version: number | null }>("/v1/peaks/version"),
   peakPack: (cell: string) => http.get<PeakPack>(`/v1/peaks/pack/${cell}`),
+  peak: (id: number) => http.get<{ peak: PeakRef }>(`/v1/peaks/${id}`).then((r) => r.peak),
+  addAscent: (peakId: number, summitedAt: number, note?: string) =>
+    http.post<Ascent & { newBadges?: NewBadge[] }>("/v1/ascents", { peakId, summitedAt, note: note || undefined }),
   searchPeaks: (q: string, limit = 20) => http.get<{ peaks: PeakRef[] }>(`/v1/peaks/search?q=${enc(q)}&limit=${limit}`).then((r) => r.peaks),
 
   // Actividades y ascensiones

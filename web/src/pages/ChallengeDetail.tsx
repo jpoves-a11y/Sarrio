@@ -81,6 +81,7 @@ export function ChallengeDetailPage() {
         <>
           <SectionHeader title={`${done} de ${peaks.length} cimas`} />
           <TerrainMap
+        lookControl
             className="rounded"
             style={{ height: 420, marginBottom: 16 }}
             look={{ places: false }}

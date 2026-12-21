@@ -32,3 +32,16 @@ describe("GET /v1/peaks/search", () => {
     expect(((await (await t.request("GET", "/v1/peaks/search?q=ne%25ra")).json()) as any).peaks).toHaveLength(2);
   });
 });
+
+describe("GET /v1/peaks/:id", () => {
+  it("da un pico por su id, sin sesión", async () => {
+    const t = await createTestApp();
+    await t.db.insert(peaks).values({ id: 1001, name: "Aneto", ele: 3404, lat: 42.6311, lon: 0.6569, geohash: "sp86w", range: "Pirineos", country: "ES" });
+    const res = await t.request("GET", "/v1/peaks/1001");
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).peak).toMatchObject({ id: 1001, name: "Aneto", ele: 3404, range: "Pirineos" });
+    expect((await t.request("GET", "/v1/peaks/9999")).status).toBe(404);
+    // Las rutas con nombre siguen siendo las suyas
+    expect((await t.request("GET", "/v1/peaks/version")).status).toBe(200);
+  });
+});

@@ -83,3 +83,7 @@ export class PeakStore {
     return body.peaks;
   }
 }
+
+let shared: PeakStore | null = null;
+/** Un `PeakStore` para la página (los mapas piden los picos del entorno). */
+export const sharedPeakStore = () => (shared ??= new PeakStore());

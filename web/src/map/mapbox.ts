@@ -1,6 +1,7 @@
 import mapboxgl from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
 import { api } from "../api/api";
+import { isStandard, type MapLookState } from "./mapLook";
 
 /** El token de Mapbox de la web (restringido a su URL), pedido una vez a `GET /v1/config`. */
 let tokenPromise: Promise<string | null> | null = null;
@@ -30,21 +31,29 @@ export interface LookOptions {
   /** Etiquetas de lugares (pueblos, picos del mapa base). */
   places?: boolean;
   exaggeration?: number;
+  /** El aspecto elegido (estilo, curvas de nivel y senderos). */
+  look?: MapLookState;
+  /** Luz de Mapbox Standard («dawn», «day», «dusk», «night»), p. ej. la de la hora de la salida. */
+  lightPreset?: string;
 }
 
-/** Relieve 3D, bruma hacia el horizonte y sombreado, como `MapLook` en la app. */
-export function applyMountainLook(map: mapboxgl.Map, { places = true, exaggeration = 1.3 }: LookOptions = {}) {
+/** Relieve 3D, bruma hacia el horizonte y sombreado, como `MapDecor` en la app. */
+export function applyMountainLook(map: mapboxgl.Map, { places = true, exaggeration = 1.3, look, lightPreset }: LookOptions = {}) {
+  const standard = !look || isStandard(look.kind);
   const config: Record<string, unknown> = {
     showPointOfInterestLabels: false,
     showTransitLabels: false,
     showRoadLabels: false,
     showPlaceLabels: places,
   };
-  for (const [key, value] of Object.entries(config)) {
-    try {
-      map.setConfigProperty("basemap", key, value);
-    } catch {
-      // Estilos sin esa opción
+  if (lightPreset) config.lightPreset = lightPreset;
+  if (standard) {
+    for (const [key, value] of Object.entries(config)) {
+      try {
+        map.setConfigProperty("basemap", key, value);
+      } catch {
+        // Estilos sin esa opción
+      }
     }
   }
   if (!map.getSource("mapbox-dem")) {
@@ -58,6 +67,49 @@ export function applyMountainLook(map: mapboxgl.Map, { places = true, exaggerati
     "high-color": "rgb(80, 130, 200)",
     "space-color": "rgb(5, 8, 20)",
     "star-intensity": 0,
+  });
+  if (look?.contours) addContours(map, look.kind === "satellite");
+  if (look?.trails) addTrails(map);
+}
+
+/** Curvas de nivel (cada 10 m, más marcadas cada 100 m), finas: blancas sobre el satélite. */
+function addContours(map: mapboxgl.Map, onPhoto: boolean) {
+  if (map.getSource("sarrio-contours")) return;
+  map.addSource("sarrio-contours", { type: "vector", url: "mapbox://mapbox.mapbox-terrain-v2" });
+  const color = onPhoto ? "rgba(255,255,255,0.55)" : "rgba(120,90,60,0.55)";
+  map.addLayer({
+    id: "sarrio-contours",
+    type: "line",
+    source: "sarrio-contours",
+    "source-layer": "contour",
+    minzoom: 11,
+    paint: {
+      "line-color": color,
+      "line-width": ["case", ["==", ["%", ["get", "ele"], 100], 0], 1.1, 0.5],
+      "line-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0, 12, 1],
+      "line-emissive-strength": 1,
+    },
+  });
+}
+
+/** Senderos y pistas de OpenStreetMap, discontinuos, para leerlos sobre cualquier mapa. */
+function addTrails(map: mapboxgl.Map) {
+  if (map.getSource("sarrio-trails")) return;
+  map.addSource("sarrio-trails", { type: "vector", url: "mapbox://mapbox.mapbox-streets-v8" });
+  map.addLayer({
+    id: "sarrio-trails",
+    type: "line",
+    source: "sarrio-trails",
+    "source-layer": "road",
+    minzoom: 11,
+    filter: ["match", ["get", "class"], ["path", "track"], true, false],
+    paint: {
+      "line-color": "#fff3c4",
+      "line-width": ["interpolate", ["linear"], ["zoom"], 11, 0.6, 16, 2],
+      "line-dasharray": [2, 1.5],
+      "line-opacity": 0.85,
+      "line-emissive-strength": 1,
+    },
   });
 }
 

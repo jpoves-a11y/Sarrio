@@ -73,6 +73,7 @@ export function Login() {
   return (
     <div className="login">
       <TerrainMap
+        fixedSatellite
         className="login-map"
         quiet
         interactive={false}

@@ -1,33 +1,37 @@
+import { useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Flag } from "lucide-react";
+import { ArrowLeft, Flag, Plus } from "lucide-react";
 import { api } from "../api/api";
 import type { PeakRef } from "../api/types";
-import { ErrorBox, Loading, SectionHeader, StatRow, stagger } from "../design/components";
+import { Dialog, ErrorBox, Loading, SectionHeader, StatRow, stagger, useToast } from "../design/components";
 import { fmtDate, fmtDateShort, fmtInt, fmtMeters, fmtTime } from "../lib/format";
 import { useAsync } from "../lib/useAsync";
 import { mapboxgl } from "../map/mapbox";
-import { peakMarkerElement } from "../map/RouteMap";
+import { addSurroundingPeaks, peakMarkerElement } from "../map/RouteMap";
 import { TerrainMap } from "../map/TerrainMap";
+import { BadgeMedal } from "./badges";
 
-/** La ficha de un pico: su relieve en 3D y tus ascensiones (como `PeakDetailView`). */
+/**
+ * La ficha de un pico (como `PeakDetailView`): su relieve en 3D con los picos de alrededor y tus
+ * ascensiones. Sirve para cualquier pico, también los que aún no has subido (desde el buscador).
+ */
 export function PeakDetail() {
   const { peakId = "" } = useParams();
   const id = Number(peakId);
   const location = useLocation();
   const navigate = useNavigate();
+  const fromState = (location.state as { peak?: PeakRef } | null)?.peak;
   const library = useAsync(() => api.library(), []);
-  if (library.loading && !library.data) return <Loading />;
+  const remote = useAsync(() => (fromState?.id === id ? Promise.resolve(fromState) : api.peak(id).catch(() => null)), [id]);
+  const [adding, setAdding] = useState(false);
+  const [toast, showToast] = useToast();
+
+  if ((library.loading && !library.data) || (remote.loading && !remote.data)) return <Loading />;
   if (library.error) return <div className="page"><ErrorBox error={library.error} retry={library.reload} /></div>;
 
   const ascents = library.data!.ascents.filter((a) => a.peak.id === id).sort((a, b) => b.summitedAt - a.summitedAt);
-  const peak: PeakRef | undefined = ascents[0]?.peak ?? (location.state as { peak?: PeakRef } | null)?.peak;
-  if (!peak) {
-    return (
-      <div className="page">
-        <ErrorBox error={new Error("Aún no has subido este pico.")} />
-      </div>
-    );
-  }
+  const peak: PeakRef | null | undefined = ascents[0]?.peak ?? remote.data;
+  if (!peak) return <div className="page"><ErrorBox error={new Error("No encontramos ese pico.")} /></div>;
   const first = ascents.at(-1);
 
   return (
@@ -37,6 +41,7 @@ export function PeakDetail() {
       </button>
       <TerrainMap
         key={peak.id}
+        lookControl
         className="rounded appear"
         style={{ height: 480 }}
         center={[peak.lon, peak.lat]}
@@ -46,11 +51,13 @@ export function PeakDetail() {
         look={{ exaggeration: 1.4 }}
         onReady={(map) => {
           new mapboxgl.Marker({ element: peakMarkerElement(peak), anchor: "bottom" }).setLngLat([peak.lon, peak.lat]).addTo(map);
+          void addSurroundingPeaks(map, [{ lat: peak.lat, lon: peak.lon }], [{ lat: peak.lat, lon: peak.lon }], (p) =>
+            navigate(`/pico/${p.id}`, { state: { peak: p } }),
+          );
           // Una vuelta lenta hasta que se toque el mapa
           let spinning = true;
-          const stop = () => (spinning = false);
-          map.on("mousedown", stop);
-          map.on("wheel", stop);
+          map.on("mousedown", () => (spinning = false));
+          map.on("wheel", () => (spinning = false));
           let bearing = map.getBearing();
           const spin = () => {
             if (!spinning || !map.getContainer().isConnected) return;
@@ -62,15 +69,24 @@ export function PeakDetail() {
         }}
       />
       <div className="peak-sheet card boxed appear" style={stagger(1)}>
-        <div className="eyebrow muted">{peak.range ?? "Cima"}</div>
-        <h1>{peak.nameEs ?? peak.name}</h1>
-        {peak.nameEs && peak.nameEs !== peak.name && <div className="muted">{peak.name}</div>}
+        <div className="peak-sheet-head">
+          <div>
+            <div className="eyebrow muted">{peak.range ?? "Cima"}</div>
+            <h1>{peak.nameEs ?? peak.name}</h1>
+            {peak.nameEs && peak.nameEs !== peak.name && <div className="muted">{peak.name}</div>}
+          </div>
+          <div className="peak-actions">
+            <button className="btn secondary small" onClick={() => setAdding(true)}>
+              <Plus size={15} /> Añadir cumbre a mano
+            </button>
+          </div>
+        </div>
         <div style={{ marginTop: 16 }}>
           <StatRow
             stats={[
               { label: "Altitud", value: peak.ele != null ? fmtMeters(peak.ele) : "—", unit: peak.ele != null ? "m" : undefined },
               { label: "Veces", value: fmtInt(ascents.length) },
-              { label: "Primera vez", value: first ? fmtDateShort(first.summitedAt) : "—" },
+              { label: ascents.length ? "Primera vez" : "Aún no", value: first ? fmtDateShort(first.summitedAt) : "Pendiente" },
             ]}
           />
         </div>
@@ -86,7 +102,10 @@ export function PeakDetail() {
                   <Flag size={18} strokeWidth={1.4} className="accent" />
                   <div className="grow">
                     <div className="title">{fmtDate(a.summitedAt)}</div>
-                    <div className="meta">A las {fmtTime(a.summitedAt)}{a.note ? ` · ${a.note}` : ""}</div>
+                    <div className="meta">
+                      {a.activityId ? `A las ${fmtTime(a.summitedAt)}` : "Añadida a mano"}
+                      {a.note ? ` · ${a.note}` : ""}
+                    </div>
                   </div>
                 </>
               );
@@ -104,6 +123,98 @@ export function PeakDetail() {
           </div>
         </>
       )}
+
+      {adding && (
+        <ManualAscentDialog
+          peak={peak}
+          onClose={() => setAdding(false)}
+          onAdded={(badges) => {
+            setAdding(false);
+            library.reload();
+            showToast(badges.length ? `Cumbre añadida. Emblema nuevo: ${badges.map((b) => b.name).join(", ")}` : "Cumbre añadida");
+          }}
+        />
+      )}
+      {toast}
     </div>
+  );
+}
+
+/** Una cumbre sin ruta (las antiguas de las que no hay GPX), con su fecha y una nota. */
+function ManualAscentDialog({ peak, onClose, onAdded }: { peak: PeakRef; onClose: () => void; onAdded: (badges: { id: string; name: string; tier: string; icon: string }[]) => void }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [date, setDate] = useState(today);
+  const [time, setTime] = useState("12:00");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<Error | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [badges, setBadges] = useState<{ id: string; name: string; tier: string; icon: string }[] | null>(null);
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const at = new Date(`${date}T${time || "12:00"}:00`).getTime();
+      const r = await api.addAscent(peak.id, at, note.trim());
+      if (r.newBadges?.length) setBadges(r.newBadges);
+      else onAdded([]);
+    } catch (e) {
+      setError(e as Error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (badges) {
+    return (
+      <Dialog title="Emblema nuevo" onClose={() => onAdded(badges)}>
+        <div className="badge-row" style={{ justifyContent: "center" }}>
+          {badges.map((b) => (
+            <div key={b.id} className="badge-mini">
+              <BadgeMedal badge={b} size={96} earned />
+              <span>{b.name}</span>
+            </div>
+          ))}
+        </div>
+        <div className="actions">
+          <button className="btn primary" onClick={() => onAdded(badges)}>
+            Seguir
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog title={`${peak.nameEs ?? peak.name}, a mano`} onClose={onClose}>
+      <p className="muted" style={{ marginBottom: 16 }}>
+        Para las cumbres de las que no tienes la ruta. Cuenta para tus emblemas y retos.
+      </p>
+      <div className="form">
+        <div className="grid cols-2" style={{ gap: 12 }}>
+          <div className="field">
+            <label htmlFor="ad">Día</label>
+            <input id="ad" className="input" type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="at">Hora (aproximada)</label>
+            <input id="at" className="input" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+          </div>
+        </div>
+        <div className="field">
+          <label htmlFor="an">Nota</label>
+          <input id="an" className="input" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Con quién, por dónde…" />
+        </div>
+        {error && <ErrorBox error={error} />}
+      </div>
+      <div className="actions">
+        <button className="btn secondary" onClick={onClose}>
+          Cancelar
+        </button>
+        <button className="btn primary" disabled={saving || !date} onClick={save}>
+          Añadir
+        </button>
+      </div>
+    </Dialog>
   );
 }

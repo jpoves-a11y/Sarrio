@@ -35,6 +35,7 @@ export function GlobePage() {
   return (
     <div className="page wide globe-page">
       <TerrainMap
+        fixedSatellite
         projection="globe"
         center={center}
         zoom={2.2}

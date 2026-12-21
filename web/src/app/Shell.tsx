@@ -7,6 +7,7 @@ import { useSession } from "../auth/session";
 import { Avatar, Loading } from "../design/components";
 import type { BadgeCounts } from "../api/types";
 import { useImport } from "../import/importStore";
+import { PeakSearch } from "./PeakSearch";
 
 const COUNTS_EVENT = "sarrio:counts";
 /** Que la barra lateral vuelva a pedir las novedades (al leer los avisos o abrir Amigos). */
@@ -47,6 +48,7 @@ export function Shell() {
           <img className="mark" src="/brand/sarrio-mark.svg" alt="" />
           <img className="word" src="/brand/wordmark.png" alt="Sarrio" />
         </Link>
+        <PeakSearch />
         <nav className="nav">
           {nav.map(({ to, label, icon: Icon, count }) => (
             <NavLink key={to} to={to} className={({ isActive }) => (isActive ? "active" : "")}>
