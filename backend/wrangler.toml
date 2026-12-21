@@ -4,15 +4,12 @@ compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
 # La web (carpeta web/) la sirve este mismo Worker: mismo origen que la API, sin CORS.
-# `wrangler deploy` y `wrangler dev` la compilan antes (web/dist).
+# `wrangler deploy` y `wrangler dev` la compilan y la empaquetan antes en .web/bundle.bin, que va
+# dentro del Worker (src/lib/webBundle.ts). No se usan Static Assets: su subida no funciona desde
+# los entornos en la nube donde se despliega Sarrio.
 [build]
-command = "npm --prefix ../web ci --no-audit --no-fund && npm --prefix ../web run build"
+command = "npm --prefix ../web ci --no-audit --no-fund && npm --prefix ../web run build && node scripts/bundle-web.mjs"
 watch_dir = "../web/src"
-
-[assets]
-directory = "../web/dist"
-not_found_handling = "single-page-application"
-run_worker_first = ["/v1/*", "/health", "/avatars/*"]
 
 [vars]
 APPLE_BUNDLE_ID = "com.poves.sarrio"
