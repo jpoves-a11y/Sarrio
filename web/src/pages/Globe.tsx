@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
-import { MountainSnow, X } from "lucide-react";
+import { MountainSnow, Route as RouteIcon, X } from "lucide-react";
 import type { GeoJSONSource } from "mapbox-gl";
 import { api } from "../api/api";
 import { ErrorBox, Loading } from "../design/components";
@@ -187,12 +187,20 @@ export function GlobePage() {
                 ? `${plural(selected.ascents.length, "ascensión", "ascensiones")} · la última el ${fmtDateShort(selected.last)}`
                 : "Aún no la has subido."}
             </p>
-            <Link to={`/pico/${selected.peak.id}`} state={{ peak: selected.peak }} className="btn primary" style={{ marginTop: 14 }}>
-              Ver la ficha
-            </Link>
+            <div className="row-actions" style={{ justifyContent: "flex-start", marginTop: 14 }}>
+              <Link to={`/pico/${selected.peak.id}`} state={{ peak: selected.peak }} className="btn primary">
+                Ver la ficha
+              </Link>
+              <Link to="/disenar" state={{ peak: selected.peak }} className="btn secondary">
+                <RouteIcon size={15} /> Diseñar una ruta
+              </Link>
+            </div>
           </div>
         ) : (
           <>
+            <Link to="/disenar" className="btn secondary small globe-design">
+              <RouteIcon size={15} /> Diseñar una ruta
+            </Link>
             <div className="eyebrow muted">Tu globo</div>
             <h2 style={{ fontSize: 22, fontWeight: 700 }}>{plural(entries.length, "cima", "cimas")}</h2>
             <div className="globe-list">

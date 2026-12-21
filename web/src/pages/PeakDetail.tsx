@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Flag, Plus } from "lucide-react";
+import { ArrowLeft, Flag, Plus, Route as RouteIcon } from "lucide-react";
 import { api } from "../api/api";
 import type { PeakRef } from "../api/types";
 import { Dialog, ErrorBox, Loading, SectionHeader, StatRow, stagger, useToast } from "../design/components";
@@ -76,6 +76,9 @@ export function PeakDetail() {
             {peak.nameEs && peak.nameEs !== peak.name && <div className="muted">{peak.name}</div>}
           </div>
           <div className="peak-actions">
+            <Link to="/disenar" state={{ peak }} className="btn primary small">
+              <RouteIcon size={15} /> Diseñar una ruta hasta aquí
+            </Link>
             <button className="btn secondary small" onClick={() => setAdding(true)}>
               <Plus size={15} /> Añadir cumbre a mano
             </button>

@@ -9,7 +9,7 @@ import { ElevationProfile } from "../design/ElevationProfile";
 import { pointDistance } from "../kit/geo";
 import { downloadText, slug, toGPX } from "../kit/gpxExport";
 import { sunrise, sunset } from "../kit/replay/sun";
-import { routeEstimate, timeToReach } from "../kit/routeEstimate";
+import { mide, routeEstimate, timeToReach } from "../kit/routeEstimate";
 import { SLOPE_COLORS } from "../kit/slope";
 import { sportTitle } from "../kit/sport";
 import { DIFFICULTIES, NO_DIFFICULTY, PLACE_KINDS, RESTRICTED_COLOR, SURFACES, WAY_KINDS, routeDistance, type PlaceKind, type RouteStats, type Surface, type WayKind } from "../kit/trails/labels";
@@ -50,6 +50,8 @@ function RouteView({ detail, climbed, onChange }: { detail: PlannedRouteDetail; 
   const title = route.title ?? "Ruta por hacer";
   const distance = route.distanceM ?? estimate.distance;
   const gain = route.elevGainM ?? estimate.elevationGain;
+  // Como `PlannedRoute.estimatedDuration` en la app: con las cifras guardadas
+  const duration = mide(distance, gain, route.elevLossM ?? estimate.elevationLoss);
   // Las cimas en el orden en que se pasan, con el tiempo MIDE hasta cada una
   const ordered = useMemo(
     () =>
@@ -82,7 +84,7 @@ function RouteView({ detail, climbed, onChange }: { detail: PlannedRouteDetail; 
         <div className="detail-figures num">
           <Figure value={fmtKm(distance)} unit="km" />
           <Figure value={fmtMeters(gain)} unit="m+" />
-          <Figure value={fmtDuration(estimate.duration)} unit="estimado" />
+          <Figure value={fmtDuration(duration)} unit="estimado" />
         </div>
         <div className="detail-meta">
           {points.length >= 2 && (
@@ -115,7 +117,7 @@ function RouteView({ detail, climbed, onChange }: { detail: PlannedRouteDetail; 
 
       <div className="detail-grid">
         <div>
-          <DayCard points={points} duration={estimate.duration} ordered={ordered} departure={departure} onDeparture={setDeparture} />
+          <DayCard points={points} duration={duration} ordered={ordered} departure={departure} onDeparture={setDeparture} />
           {points.some((p) => p.ele != null) && (
             <>
               <SectionHeader title="Perfil" />

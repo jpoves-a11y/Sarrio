@@ -7,7 +7,7 @@ import { ErrorBox, Loading, Segmented } from "../design/components";
 import { ReplayDirector, type ReplayTimeline } from "../kit/replay/director";
 import { sportTitle } from "../kit/sport";
 import { fmtDate, fmtDuration } from "../lib/format";
-import { routeEstimate, timed } from "../kit/routeEstimate";
+import { mide, routeEstimate, timed } from "../kit/routeEstimate";
 import { defaultDeparture, plannedPoints } from "../lib/planned";
 import { segmentsFrom } from "../lib/track";
 import { useAsync } from "../lib/useAsync";
@@ -53,7 +53,8 @@ function activitySource(d: ActivityDetail): FlightSource {
 /** Con las horas MIDE desde la salida elegida: la luz del vuelo es la de ese día a esa hora. */
 function plannedSource(d: PlannedRouteDetail, departure: number): FlightSource {
   const points = plannedPoints(d);
-  const duration = routeEstimate(points).duration;
+  const e = routeEstimate(points);
+  const duration = mide(d.route.distanceM ?? e.distance, d.route.elevGainM ?? e.elevationGain, d.route.elevLossM ?? e.elevationLoss);
   return {
     title: d.route.title ?? "Ruta por hacer",
     date: `Por hacer · unas ${fmtDuration(duration)}`,

@@ -1,6 +1,6 @@
 import { useRef, useState, type DragEvent } from "react";
 import { Link } from "react-router";
-import { ArrowUpRight, Check, FileArchive, FileUp, FolderOpen, Lock, Mail, MountainSnow, Route, UserRound } from "lucide-react";
+import { ArrowUpRight, Check, FileArchive, FileUp, FolderOpen, Lock, Mail, MountainSnow, PenLine, Route, UserRound } from "lucide-react";
 import { PageHead, SectionHeader, stagger } from "../design/components";
 import { fmtDateShort, fmtInt, fmtMeters, plural } from "../lib/format";
 import { sportTitle } from "../kit/sport";
@@ -152,6 +152,14 @@ export function AddRoutes() {
               />
             </div>
             <PlannedDrop onFiles={(files) => begin({ kind: "files", files, intent: "planned" }, plural(files.length, "ruta para hacer", "rutas para hacer"))} />
+            <Link to="/disenar" className="planned-drop design-link pressable">
+              <PenLine size={22} strokeWidth={1.4} className="accent" />
+              <div className="grow">
+                <b>Diseña tu ruta</b>
+                <p className="muted">Elige adónde vas y te proponemos rutas por los senderos de OpenStreetMap, con su tiempo, su terreno y sus avisos. Las editas a tu gusto.</p>
+              </div>
+              <span className="btn secondary small">Diseñar</span>
+            </Link>
             </>
           ) : (
             <ImportProgress />
