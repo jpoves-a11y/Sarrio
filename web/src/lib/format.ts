@@ -1,7 +1,8 @@
 /** Formatos en español de España, como la app. */
 
-const int = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 0 });
-const one = new Intl.NumberFormat("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+// «3.404» como en la app: en español, Intl no agrupa los números de cuatro cifras si no se le pide
+const int = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 0, useGrouping: "always" } as Intl.NumberFormatOptions);
+const one = new Intl.NumberFormat("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: "always" } as Intl.NumberFormatOptions);
 
 export const fmtInt = (v: number) => int.format(Math.round(v));
 
