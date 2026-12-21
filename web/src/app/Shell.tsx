@@ -5,6 +5,7 @@ import { api } from "../api/api";
 import { useSession } from "../auth/session";
 import { Avatar } from "../design/components";
 import type { BadgeCounts } from "../api/types";
+import { useImport } from "../import/importStore";
 
 /** Barra lateral con las mismas pestañas que la app: Cumbres, Amigos, Globo, Logros y Perfil. */
 export function Shell() {
@@ -52,6 +53,7 @@ export function Shell() {
           <Plus strokeWidth={2} />
           <span className="label">Añadir rutas</span>
         </Link>
+        <ImportPill />
         <div className="spacer" />
         <nav className="nav">
           <NavLink to="/ajustes" className={({ isActive }) => (isActive ? "active" : "")}>
@@ -73,5 +75,22 @@ export function Shell() {
         <Outlet />
       </main>
     </div>
+  );
+}
+
+/** La importación sigue mientras se navega: su progreso, en la barra lateral. */
+function ImportPill() {
+  const s = useImport();
+  const location = useLocation();
+  if ((s.phase !== "running" && s.phase !== "reading") || location.pathname === "/anadir") return null;
+  return (
+    <Link to="/anadir" className="import-pill">
+      <span>
+        Importando <b className="num">{s.processed}</b> de <span className="num">{s.total || "…"}</span>
+      </span>
+      <div className="progress">
+        <div className="bar" style={{ width: `${s.total ? (s.processed / s.total) * 100 : 3}%` }} />
+      </div>
+    </Link>
   );
 }

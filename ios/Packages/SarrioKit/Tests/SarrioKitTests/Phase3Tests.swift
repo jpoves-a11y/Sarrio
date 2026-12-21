@@ -177,6 +177,11 @@ private let start = Date(timeIntervalSince1970: 1_784_000_000)
         #expect(a == TrackFile.fingerprint(Data("hola".utf8)))
         #expect(a != TrackFile.fingerprint(Data("hola!".utf8)))
         #expect(a.hasSuffix("-4"))
+        // Vectores de FNV-1a de 64 bits: la web (web/test/kit.test.ts) da los mismos, así que el
+        // mismo archivo subido desde el iPhone o desde el ordenador no se duplica
+        #expect(TrackFile.fingerprint(Data()) == "cbf29ce484222325-0")
+        #expect(TrackFile.fingerprint(Data("a".utf8)) == "af63dc4c8601ec8c-1")
+        #expect(TrackFile.fingerprint(Data("foobar".utf8)) == "85944171f73967e8-6")
     }
 }
 

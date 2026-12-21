@@ -51,3 +51,7 @@ for f in glob.glob(sys.argv[1] + "/*/*.png"):
     Image.open(f).convert("RGBA").quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.FLOYDSTEINBERG).save(f, optimize=True)
 `, out]);
 console.log(`${BADGES.length} emblemas y ${CHALLENGE_MEDALS.length} medallas de retos → ${path.relative(root, out)}`);
+
+// Y los mismos dibujos para la web
+const { buildWebBadges } = await import("./build-web.mjs");
+console.log(`${buildWebBadges().count} dibujos para la web → web/src/badges/art.json`);
