@@ -18,6 +18,7 @@ import { meRoutes } from "./routes/me";
 import { peaksRoutes } from "./routes/peaks";
 import { providersRoutes } from "./routes/providers";
 import { usersRoutes } from "./routes/users";
+import { webLoginRoutes } from "./routes/webLogin";
 
 export const defaultDeps: Deps = { getDb, verifyAppleToken: verifyAppleIdentityToken };
 
@@ -43,7 +44,13 @@ export function createApp(deps: Deps = defaultDeps) {
   app.get("/health", (c) => c.json({ ok: true, service: "sarrio-api" }));
 
   const v1 = new Hono<AppBindings>();
+  v1.route("/auth/web", webLoginRoutes);
   v1.route("/auth", authRoutes);
+  // Configuración pública de la web (el token de Mapbox restringido a su URL)
+  v1.get("/config", (c) => {
+    c.header("Cache-Control", "public, max-age=300");
+    return c.json({ mapboxToken: c.env.MAPBOX_WEB_TOKEN ?? null });
+  });
   v1.route("/me", meRoutes);
   v1.route("/users", usersRoutes);
   v1.route("/peaks", peaksRoutes);

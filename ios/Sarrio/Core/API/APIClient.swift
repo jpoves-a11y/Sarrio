@@ -126,6 +126,25 @@ struct APIClient: Sendable {
 
     func me() async throws -> Me { try await get("v1/me") }
 
+    // MARK: Conectar un ordenador (la web)
+
+    struct WebLoginInfo: Decodable, Sendable, Equatable {
+        /// «Chrome en macOS».
+        var deviceLabel: String
+        var expiresAt: Date
+    }
+
+    /// Qué ordenador quiere entrar con ese código (404 si no existe o caducó).
+    func webLogin(code: String) async throws -> WebLoginInfo {
+        try await get("v1/auth/web/\(code)")
+    }
+
+    /// Deja entrar a ese ordenador con mi cuenta.
+    func approveWebLogin(code: String) async throws {
+        struct Body: Encodable { var code: String }
+        _ = try await raw("POST", "v1/auth/web/approve", body: Body(code: code))
+    }
+
     func updateMe(_ update: ProfileUpdate) async throws -> Me { try await patch("v1/me", body: update) }
 
     struct UsernameAvailability: Decodable, Sendable {

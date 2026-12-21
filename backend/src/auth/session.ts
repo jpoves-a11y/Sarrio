@@ -3,17 +3,19 @@ import { createMiddleware } from "hono/factory";
 import type { AppBindings } from "../env";
 
 const ISSUER = "sarrio";
-const SESSION_TTL = "60d";
+/** Sesión de la app (60 días) y de la web en un ordenador (30 días). */
+export const SESSION_TTL = "60d";
+export const WEB_SESSION_TTL = "30d";
 
 const key = (secret: string) => new TextEncoder().encode(secret);
 
-export async function issueSessionToken(userId: string, secret: string): Promise<string> {
+export async function issueSessionToken(userId: string, secret: string, ttl: string = SESSION_TTL): Promise<string> {
   return new SignJWT({})
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(userId)
     .setIssuer(ISSUER)
     .setIssuedAt()
-    .setExpirationTime(SESSION_TTL)
+    .setExpirationTime(ttl)
     .sign(key(secret));
 }
 

@@ -42,6 +42,15 @@ struct SettingsView: View {
                 Text("Fuentes de datos")
             }
             Section {
+                NavigationLink { ConnectComputerView() } label: {
+                    Label("Conectar un ordenador", systemImage: "laptopcomputer")
+                }
+            } header: {
+                Text("Ordenador")
+            } footer: {
+                Text("Sarrio también en el navegador: sube tu historial de Strava y mira tu biblioteca en pantalla grande.")
+            }
+            Section {
                 PushTestRow()
             } header: {
                 Text("Notificaciones")

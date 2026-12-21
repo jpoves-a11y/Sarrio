@@ -7,3 +7,5 @@ JWT_SECRET=cambia-esto-por-un-secreto-largo
 TOKEN_ENCRYPTION_KEY=
 POLAR_CLIENT_ID=
 POLAR_CLIENT_SECRET=
+# Token público de Mapbox para la web (pk.…, restringido a la URL de la web)
+MAPBOX_WEB_TOKEN=

@@ -84,5 +84,12 @@ struct MainTabView: View {
         .sheet(item: $deepLinks.profile) { link in
             NavigationStack { UserProfileView(username: link.username) }
         }
+        // El QR de la web de Sarrio, escaneado con la cámara (sarrio://ordenador?code=…)
+        .sheet(item: $deepLinks.computerLogin) { link in
+            NavigationStack {
+                ConnectComputerView(initialCode: link.code.isEmpty ? nil : link.code) { deepLinks.computerLogin = nil }
+            }
+            .presentationCornerRadius(Theme.Radius.hero)
+        }
     }
 }

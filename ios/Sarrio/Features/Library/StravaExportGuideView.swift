@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct StravaExportGuideView: View {
     var done: () -> Void
     @Environment(LibraryStore.self) private var store
+    @Environment(\.apiClient) private var api
     @State private var choosing = false
 
     private let steps: [(icon: String, text: String)] = [
@@ -59,6 +60,30 @@ struct StravaExportGuideView: View {
 
             Button { choosing = true } label: { Label("Elegir el ZIP", systemImage: "doc.zipper") }
                 .buttonStyle(.primary)
+
+            // Strava solo deja pedir el archivo desde el ordenador: allí mismo se puede subir
+            NavigationLink { ConnectComputerView() } label: {
+                HStack(alignment: .top, spacing: Theme.Spacing.m) {
+                    Image(systemName: "laptopcomputer")
+                        .font(.system(size: 17, weight: .light))
+                        .foregroundStyle(Theme.Colors.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("¿Tienes el ZIP en el ordenador?")
+                            .font(.sarrio(15, .semibold))
+                            .foregroundStyle(Theme.Colors.textPrimary)
+                        Text("Súbelo desde \(api.baseURL.host() ?? "la web de Sarrio"): conecta el ordenador con un QR.")
+                            .font(.sarrio(14))
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                }
+                .padding(.vertical, Theme.Spacing.s)
+            }
+            .buttonStyle(.plain)
         }
         .padding(Theme.Spacing.m)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.zip], allowsMultipleSelection: false) { result in

@@ -49,6 +49,13 @@ struct SarrioApp: App {
                         services.deepLinks.globePeakId = id
                         return
                     }
+                    // sarrio://ordenador?code=…: el QR de la web de Sarrio (conectar un ordenador)
+                    if url.scheme == "sarrio", url.host() == "ordenador" {
+                        let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                            .queryItems?.first(where: { $0.name == "code" })?.value
+                        services.deepLinks.computerLogin = ComputerLoginLink(code: code ?? "")
+                        return
+                    }
                     if url.scheme == "sarrio", url.host() == "badges" {
                         services.deepLinks.tab = .achievements
                         return

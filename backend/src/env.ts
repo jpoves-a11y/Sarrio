@@ -18,6 +18,8 @@ export interface Env extends DbEnv {
   APNS_KEY?: string;
   APNS_KEY_ID?: string;
   APNS_TEAM_ID?: string;
+  /** Token público de Mapbox para la web (pk.…, restringido a su URL). Lo da `GET /v1/config`. */
+  MAPBOX_WEB_TOKEN?: string;
 }
 
 /** Dependencias inyectables (en tests se sustituyen por una BD en memoria y un verificador falso). */

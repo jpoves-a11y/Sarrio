@@ -100,6 +100,27 @@ export const devices = sqliteTable("devices", {
   createdAt: createdAt(),
 });
 
+/**
+ * Accesos a la web desde un ordenador, pendientes de confirmar con el iPhone (como WhatsApp Web).
+ * La web enseña `code` (en un QR); el iPhone lo aprueba y la web, que consulta con su `pollToken`
+ * (aquí solo su SHA-256), recibe una sesión. Duran 5 minutos y se borran al usarse.
+ */
+export const webLogins = sqliteTable(
+  "web_logins",
+  {
+    id: id(),
+    code: text("code").notNull(),
+    pollSecretHash: text("poll_secret_hash").notNull(),
+    /** «Chrome en macOS»: lo que el iPhone enseña antes de aprobar. */
+    deviceLabel: text("device_label").notNull(),
+    /** Quién lo aprobó (null mientras espera). */
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("web_logins_code_uq").on(t.code), uniqueIndex("web_logins_poll_uq").on(t.pollSecretHash)],
+);
+
 /** Zonas donde se recorta el track antes de enseñarlo a otros (casa, trabajo…). */
 export const privacyZones = sqliteTable("privacy_zones", {
   id: id(),

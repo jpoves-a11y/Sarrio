@@ -192,6 +192,8 @@ final class DeepLinks {
     var showFriends = false
     /// Una cima que enseñar en el Globo (el widget del vuelo 3D).
     var globePeakId: Int64?
+    /// El QR de la web de Sarrio, para conectar un ordenador.
+    var computerLogin: ComputerLoginLink?
 }
 
 enum AppTab: Hashable { case summits, globe, friends, achievements, profile }

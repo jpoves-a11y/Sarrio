@@ -1,0 +1,77 @@
+import { useEffect, useState } from "react";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
+import { Bell, Globe, Medal, MountainSnow, Plus, Settings, Users } from "lucide-react";
+import { api } from "../api/api";
+import { useSession } from "../auth/session";
+import { Avatar } from "../design/components";
+import type { BadgeCounts } from "../api/types";
+
+/** Barra lateral con las mismas pestañas que la app: Cumbres, Amigos, Globo, Logros y Perfil. */
+export function Shell() {
+  const { me } = useSession();
+  const location = useLocation();
+  const [counts, setCounts] = useState<BadgeCounts | null>(null);
+
+  // Novedades de amigos y notificaciones, al cambiar de página y cada minuto
+  useEffect(() => {
+    let alive = true;
+    const load = () => api.badgeCounts().then((c) => alive && setCounts(c), () => undefined);
+    load();
+    const t = setInterval(load, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [location.pathname]);
+
+  const nav = [
+    { to: "/cumbres", label: "Cumbres", icon: MountainSnow },
+    { to: "/amigos", label: "Amigos", icon: Users, count: counts?.feed },
+    { to: "/globo", label: "Globo", icon: Globe },
+    { to: "/logros", label: "Logros", icon: Medal },
+    { to: "/notificaciones", label: "Avisos", icon: Bell, count: counts?.notifications },
+  ];
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <Link to="/cumbres" className="brand" aria-label="Sarrio">
+          <img className="mark" src="/brand/sarrio-mark.svg" alt="" />
+          <img className="word" src="/brand/wordmark.png" alt="Sarrio" />
+        </Link>
+        <nav className="nav">
+          {nav.map(({ to, label, icon: Icon, count }) => (
+            <NavLink key={to} to={to} className={({ isActive }) => (isActive ? "active" : "")}>
+              <Icon strokeWidth={1.6} />
+              <span className="label">{label}</span>
+              {!!count && <span className="count num">{count > 99 ? "99+" : count}</span>}
+            </NavLink>
+          ))}
+        </nav>
+        <Link to="/anadir" className="btn primary" style={{ justifyContent: "flex-start" }}>
+          <Plus strokeWidth={2} />
+          <span className="label">Añadir rutas</span>
+        </Link>
+        <div className="spacer" />
+        <nav className="nav">
+          <NavLink to="/ajustes" className={({ isActive }) => (isActive ? "active" : "")}>
+            <Settings strokeWidth={1.6} />
+            <span className="label">Ajustes</span>
+          </NavLink>
+        </nav>
+        {me && (
+          <NavLink to="/perfil" className={({ isActive }) => `me ${isActive ? "active" : ""}`}>
+            <Avatar user={me} size={34} />
+            <div className="who">
+              <b>{me.displayName}</b>
+              <span>@{me.username}</span>
+            </div>
+          </NavLink>
+        )}
+      </aside>
+      <main className="main">
+        <Outlet />
+      </main>
+    </div>
+  );
+}
