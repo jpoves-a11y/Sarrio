@@ -10,6 +10,13 @@ El plan completo por fases está en el README.
   - Cloudflare Workers (Hono + Drizzle) como API (raíz `backend`). Workers Builds no está desplegando: tras cambiar el backend, despliega con `npx wrangler deploy` y aplica las migraciones en Turso;
   - sin R2: las rutas se guardarán comprimidas en Turso;
   - Mapbox para mapas.
+- **Web de Sarrio** (`web/`, Vite + React + TypeScript): la app completa en el ordenador (Cumbres, Amigos, Globo, Logros, Perfil, Ajustes y «Añadir rutas»), sobre la misma API.
+  - La sirve el mismo Worker (Workers Static Assets, `[assets]` en `backend/wrangler.toml`, mismo origen que la API): `wrangler deploy` y `wrangler dev` la compilan antes (`[build]`). Rutas del Worker primero: `/v1/*`, `/health`, `/avatars/*`; lo demás es la web (SPA).
+  - Se entra con un QR que confirma el iPhone (como WhatsApp Web): `routes/webLogin.ts` (`web_logins`, 5 min) y en la app `ConnectComputerView` (Ajustes › Conectar un ordenador y el enlace `sarrio://ordenador?code=…`). La sesión de la web dura 30 días.
+  - La exportación de Strava se procesa en el navegador, en un Web Worker (`web/src/import`): el ZIP no sale del ordenador. `web/src/kit` es el port a TypeScript de SarrioKit (ZIP, CSV, GPX, TCX, FIT, cumbres, Douglas-Peucker, análisis) con tests que usan los mismos fixtures; da el mismo `externalId` que el iPhone (FNV-1a de 64 bits, vectores fijados en los tests de Swift y de TS). Si cambias la lógica de importación en SarrioKit, cámbiala también ahí.
+  - Mapbox: un token público propio de la web (secreto `MAPBOX_WEB_TOKEN` del Worker, restringido a su URL), que la web pide a `GET /v1/config`. Sin él la web funciona, sin mapas.
+  - Diseño: los tokens de `Theme.swift` en `web/src/design/styles.css` (Geist, acento, versalitas, sombras en capas). Los emblemas usan los mismos dibujos (`web/src/badges/art.json`, de `tools/badges/build-web.mjs`).
+  - Fuera de la web (son del móvil): replay y vídeo 3D, diseñador de rutas y navegación, Picos a la vista, Apple Health, Polar y notificaciones push.
 - **La app nunca accede a Turso directamente:** todo pasa por la API, que aplica la visibilidad (`backend/src/services/visibility.ts`) y las zonas de privacidad (`applyPrivacyZones`).
 - **Rutas:** se guardan en `activity_tracks` como gzip de JSON (`gz-json-v1`). La app las simplifica antes de subirlas (`ActivityUpload`) y el servidor comprueba cada cumbre contra la ruta. La misma salida llegada por otra fuente (inicio ±2 min y duración parecida) no se duplica: el servidor devuelve la existente con `created: false`.
 - **Rutas por hacer** (`/v1/routes`, `planned_routes`): un GPX que el usuario quiere hacer, privado de su dueño, sin horas, con sus cimas y el tiempo MIDE (`SarrioKit.RouteEstimate`). Al importar un solo archivo la app pregunta «¿La has hecho o la quieres hacer?». Se pueden descargar sin conexión (`MapPrefetcher.downloadPlannedRoute`) y seguir con el GPS (`Features/Navigation`: `RouteNavigationSession` en `AppServices`, lógica en `SarrioKit.RouteNavigator`), grabando la salida (`RouteRecording`, se sube con `source: manual`). El estudio está en `docs/rutas-por-hacer.md`. Wikiloc y Komoot no permiten descargar desde otra app (ni leer sus enlaces: sus términos lo prohíben y Apple lo revisa, norma 5.2.2): el usuario exporta el GPX y lo comparte.
@@ -94,7 +101,7 @@ El plan completo por fases está en el README.
 - **Emblemas y retos:**
   - Las reglas se evalúan en el servidor (`backend/src/services/achievements.ts`), en hora de Madrid. Las subidas devuelven `newBadges` y la app los celebra.
   - El catálogo está en `services/catalog.ts` y su siembra en la migración 0003.
-  - Los dibujos salen de `tools/badges/badges.mjs`. Tras cambiarlos: `node tools/badges/build-assets.mjs` (genera `Badges.xcassets`).
+  - Los dibujos salen de `tools/badges/badges.mjs`. Tras cambiarlos: `node tools/badges/build-assets.mjs` (genera `Badges.xcassets` y `web/src/badges/art.json`).
   - Las listas de cimas oficiales salen de `backend/scripts/seed-challenges.mjs`: ejecútalo tras importar picos.
 - **Geohash:** la implementación de Swift (`Geo.geohash`), la del backend (`lib/geo.ts`) y la del script de picos tienen que dar el mismo resultado. Los tests fijan el valor de referencia `sp86w` para el Aneto.
 
@@ -104,6 +111,7 @@ El plan completo por fases está en el README.
 - SarrioKit: `cd ios/Packages/SarrioKit && swift test` (funciona también en Linux).
 - Proyecto Xcode: `cd ios && xcodegen`. El `.xcodeproj` no se versiona.
 - Picos: `node tools/peaks/fetch-peaks.mjs <región> > peaks-<región>.sql`
+- Web: `cd web && npm ci && npm run typecheck && npm test`. En local, `npm run dev` (Vite en :5173) envía `/v1` a `wrangler dev` (:8787); para mapas, `VITE_MAPBOX_TOKEN` o `MAPBOX_WEB_TOKEN` en `backend/.dev.vars`.
 
 ## Convenciones
 - Estética limpia, profesional, minimalista e intuitiva, pero **interactiva, atractiva, 3D y con profundidad**:

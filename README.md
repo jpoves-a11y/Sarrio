@@ -8,7 +8,7 @@ Tu biblioteca de cumbres. Sarrio sincroniza tus salidas a la montaña y detecta 
 - emblemas y retos;
 - una red de amigos con likes y comentarios.
 
-App nativa para iPhone (SwiftUI), con un backend gratuito en Cloudflare Workers y Turso.
+App nativa para iPhone (SwiftUI) y web para el ordenador, con un backend gratuito en Cloudflare Workers y Turso.
 
 ## Estructura
 
@@ -24,6 +24,8 @@ ios/
 backend/                   API: Cloudflare Worker (Hono + Drizzle + Turso/libSQL)
   src/db/schema.ts         Esquema de la base de datos
   migrations/              SQL generado por drizzle-kit
+web/                       Web de Sarrio para el ordenador (Vite + React), servida por el mismo Worker
+  src/kit/                 Port a TypeScript de SarrioKit para importar en el navegador
 tools/peaks/               Importador de picos de OpenStreetMap (Overpass → SQL)
 brand/                     Logotipo, icono de la app y guía de marca
 site/                      Web pública (soporte, privacidad, términos) → GitHub Pages
@@ -35,13 +37,21 @@ site/                      Web pública (soporte, privacidad, términos) → Git
 |---|---|
 | Apple Health (entrenos y rutas) | ✅ Histórico y entrenos nuevos en segundo plano |
 | Importar GPX, FIT y TCX | ✅ Uno o varios a la vez desde «Añadir rutas» (botón +), «Abrir con» y Compartir → Sarrio, con guías para Garmin, Suunto, COROS, Wikiloc, Komoot y Polar Flow |
-| Exportación de la cuenta de Strava (ZIP) | ✅ Botón + o Compartir → Sarrio; lee `activities.csv` y cada GPX/FIT/TCX (también `.gz`) |
+| Exportación de la cuenta de Strava (ZIP) | ✅ Botón + o Compartir → Sarrio; lee `activities.csv` y cada GPX/FIT/TCX (también `.gz`). También desde el ordenador, en la web («Añadir rutas»): el ZIP se procesa en el navegador |
 | Polar AccessLink | ✅ OAuth desde Ajustes o la biblioteca; entrenos con GPS de los últimos 30 días |
 | Garmin Connect, Suunto, COROS | Hay que solicitar acceso de partner ya, porque la aprobación tarda |
 
 Una salida que llega por dos fuentes (Apple Health y el ZIP de Strava, por ejemplo) se guarda una vez: el servidor la reconoce por la hora de inicio (±2 min) y una duración parecida. Las preguntas frecuentes de la app están en `ios/Sarrio/Features/Help/FAQ.swift`.
 
 Strava queda descartado: su API Agreement (noviembre de 2024) no permite mostrar los datos de un usuario a otros usuarios, y eso es incompatible con la parte social. Lo que sí se puede es importar la exportación que cada usuario descarga de su cuenta (`SarrioKit.StravaExport`): son sus propios datos, no pasan por la API y no les afecta ese acuerdo.
+
+## Web
+
+La web (`web/`) es Sarrio en el ordenador: la biblioteca con los mapas 3D, el globo, logros, estadísticas, amigos y ajustes, y «Añadir rutas» para soltar el ZIP de Strava (que Strava solo deja pedir desde el ordenador). Se entra escaneando un QR con el iPhone (Ajustes › Conectar un ordenador en la app).
+
+- La sirve el mismo Worker que la API: `npx wrangler deploy` (en `backend/`) la compila y la publica junto a la API.
+- Mapas: crea en Mapbox un token público restringido a la URL de la web y guárdalo con `npx wrangler secret put MAPBOX_WEB_TOKEN`.
+- En local: `wrangler dev` en `backend/` y `npm run dev` en `web/` (http://localhost:5173).
 
 ## Puesta en marcha (todo gratuito)
 
@@ -73,7 +83,8 @@ npx wrangler secret put TURSO_DATABASE_URL
 npx wrangler secret put TURSO_AUTH_TOKEN
 npx wrangler secret put JWT_SECRET
 npx wrangler secret put TOKEN_ENCRYPTION_KEY
-npm run deploy
+npx wrangler secret put MAPBOX_WEB_TOKEN   # mapas de la web
+npm run deploy                              # API y web
 ```
 
 Estado actual de producción:
