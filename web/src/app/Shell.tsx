@@ -25,6 +25,8 @@ export function Shell() {
     const onKey = (e: KeyboardEvent) => {
       if (!isSearchShortcut(e)) return;
       e.preventDefault();
+      // El diseñador tiene su propio buscador: allí, el atajo lo enfoca (`Designer.tsx`)
+      if (window.location.pathname.startsWith("/disenar")) return;
       navigate("/globo", { state: { search: Date.now() } });
     };
     window.addEventListener("keydown", onKey);

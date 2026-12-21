@@ -35,16 +35,27 @@ export function DesignerMap({ model, center, hover }: { model: DesignerModel; ce
   const dot = useRef<mapboxgl.Marker | null>(null);
   const lastFit = useRef(-1);
 
+  // Lo último que se mandó a cada capa: solo se vuelve a mandar si cambia lo que la dibuja (la red de
+  // senderos pesa, y el modelo avisa varias veces por segundo mientras descarga)
+  const sent = useRef(new Map<string, unknown[]>());
+  const changed = (id: string, deps: unknown[]) => {
+    const before = sent.current.get(id);
+    if (before && before.length === deps.length && before.every((d, i) => d === deps[i])) return false;
+    sent.current.set(id, deps);
+    return true;
+  };
+
   const sync = () => {
     const map = mapRef.current;
     if (!map || !map.getSource("d-trails")) return;
-    setData(map, "d-trails", trailFeatures(model));
-    setData(map, "d-approaches", approachFeatures(model));
-    setData(map, "d-route", routeFeatures(model));
-    setData(map, "d-peaks", peakFeatures(model));
-    setData(map, "d-places", placeFeatures(model));
-    syncWaypoints(map, model, markers.current);
-    syncLabels(map, model, labels);
+    const m = model;
+    if (changed("trails", [m.overlay])) setData(map, "d-trails", trailFeatures(m));
+    if (changed("approaches", [m.stage, m.approaches, m.selectedApproach])) setData(map, "d-approaches", approachFeatures(m));
+    if (changed("route", [m.stage, m.result, m.colorMode])) setData(map, "d-route", routeFeatures(m));
+    if (changed("peaks", [m.stage, m.mapPeaks, m.design, m.destination, m.result])) setData(map, "d-peaks", peakFeatures(m));
+    if (changed("places", [m.stage, m.overlay])) setData(map, "d-places", placeFeatures(m));
+    syncWaypoints(map, m, markers.current);
+    if (changed("labels", [m.stage, m.approaches, m.approachLabels, m.selectedApproach])) syncLabels(map, m, labels);
     if (model.fitToken !== lastFit.current) {
       const pts = fitTargets(model);
       if (pts.length) {
@@ -86,6 +97,8 @@ export function DesignerMap({ model, center, hover }: { model: DesignerModel; ce
         mapRef.current = map;
         markers.current.forEach((m) => m.remove());
         markers.current.clear();
+        labels.current = [];
+        sent.current.clear();
         lastFit.current = -1;
         setup(map, model);
         sync();

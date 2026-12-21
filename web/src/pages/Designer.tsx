@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { ArrowLeft, Check, Crosshair, Flag, Maximize2, MountainSnow, Redo2, Route as RouteIcon, Save, Signpost, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { api } from "../api/api";
 import type { PeakRef } from "../api/types";
-import { PeakSearch } from "../app/PeakSearch";
+import { isSearchShortcut, PeakSearch } from "../app/PeakSearch";
 import { BreakdownBar } from "../design/BreakdownBar";
 import { Dialog, ErrorBox, SectionHeader, Segmented, Spinner, StatRow } from "../design/components";
 import { ElevationProfile } from "../design/ElevationProfile";
@@ -94,13 +94,20 @@ function DesignerView({ model, center }: { model: DesignerModel; center: [number
 
 function DestinationPanel({ model }: { model: DesignerModel }) {
   const top = model.mapPeaks.slice(0, 8);
+  // ⌘K / Ctrl K enfoca este buscador (fuera del diseñador lleva al del Globo)
+  const [focusKey, setFocusKey] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => isSearchShortcut(e) && setFocusKey(Date.now());
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   return (
     <div className="designer-step">
       <CloseLink />
       <div className="eyebrow accent">Diseñar una ruta</div>
       <h2>¿Adónde quieres ir?</h2>
       <p className="muted small">Busca una cima, elige una de la zona o haz clic en cualquier punto del mapa.</p>
-      <PeakSearch onPick={(p) => model.chooseDestination(summitWaypoint(p))} />
+      <PeakSearch onPick={(p) => model.chooseDestination(summitWaypoint(p))} focusKey={focusKey} />
       {top.length > 0 && (
         <>
           <SectionHeader title="Cimas de la zona" />

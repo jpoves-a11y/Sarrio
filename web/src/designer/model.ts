@@ -165,10 +165,11 @@ export class DesignerModel {
     if (o.center) await this.loadPeaks(o.center);
   }
 
-  /** El mapa se ha parado: los picos de la zona. */
+  /** El mapa se ha parado: los picos de la zona y, si aún no hay ruta, sus senderos (para verlos antes de empezar). Muy alejado, nada. */
   async cameraIdle(point: GeoPoint, zoom: number) {
     if (zoom < 10.5) return;
     await this.loadPeaks(point);
+    if (this.stage === "destination" && !this.isLoading && this.status.kind !== "failed") await this.ensureArea([point]);
   }
 
   /** Los picos de la zona para el mapa (los más altos, para no llenarlo). */
