@@ -778,3 +778,5 @@ section + section { margin-top: var(--s-xl); }
 .designer-step .section-header h2 { white-space: nowrap; }
 .designer-step .section-header .trailing { font-size: 12px; text-align: right; }
 .designer-step .section-header .trailing .muted { font-weight: 400; }
+.replay-buffering { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 4; display: flex; align-items: center; gap: 10px; padding: 12px 18px !important; font-weight: 600; font-size: 14px; }
+.replay-buffering .spinner { width: 18px; height: 18px; }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Lock, Globe, Users, Pencil, Trash2, MountainSnow, Play, Download } from "lucide-react";
 import { api } from "../api/api";
@@ -13,6 +13,7 @@ import { fmtDateTime, fmtDuration, fmtHours, fmtInt, fmtKm, fmtMeters, fmtTime }
 import { segmentsFrom } from "../lib/track";
 import { useAsync } from "../lib/useAsync";
 import { RouteMap } from "../map/RouteMap";
+import { cancelPrefetch, prefetchFlight } from "../map/prefetch";
 import { pointDistance } from "../kit/geo";
 import { downloadText, slug, toGPX } from "../kit/gpxExport";
 
@@ -37,6 +38,16 @@ function ActivityView({ detail, onChange }: { detail: ActivityDetail; onChange: 
   const mine = me?.id === activity.userId;
   const segments = useMemo(() => segmentsFrom(detail.track, activity.startAt), [detail.track, activity.startAt]);
   const points = useMemo(() => segments.flat(), [segments]);
+  // A los 3 s mirando la salida, su vuelo se precarga en segundo plano (la app espera 4 s)
+  useEffect(() => {
+    if (points.length < 2) return;
+    const key = `act:${activity.id}`;
+    const t = setTimeout(() => prefetchFlight(key, points, ascents.map((a) => a.peak)), 3000);
+    return () => {
+      clearTimeout(t);
+      cancelPrefetch(`flight:${key}`);
+    };
+  }, [activity.id, points, ascents]);
   const analysis = useMemo(() => (points.length >= 2 ? analyze(points) : null), [points]);
   const [hover, setHover] = useState<TrackPoint | null>(null);
   const [editing, setEditing] = useState(false);

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Download, Moon, Pencil, Play, Signpost, Sparkles, Sunrise, Trash2, TriangleAlert, SlidersHorizontal, Smartphone } from "lucide-react";
 import { api } from "../api/api";
@@ -18,6 +18,7 @@ import { fmtDuration, fmtInt, fmtKm, fmtMeters, fmtTime } from "../lib/format";
 import { defaultDeparture, plannedPoints } from "../lib/planned";
 import { useAsync } from "../lib/useAsync";
 import { RouteMap } from "../map/RouteMap";
+import { cancelPrefetch, prefetchFlight } from "../map/prefetch";
 
 /** `yyyy-mm-ddThh:mm` en hora local, para `<input type="datetime-local">`. */
 const toLocalInput = (ms: number) => {
@@ -40,6 +41,16 @@ function RouteView({ detail, climbed, onChange }: { detail: PlannedRouteDetail; 
   const navigate = useNavigate();
   const { route } = detail;
   const points = useMemo(() => plannedPoints(detail), [detail]);
+  // A los 3 s mirando la ruta, su vuelo se precarga en segundo plano
+  useEffect(() => {
+    if (points.length < 2) return;
+    const key = `route:${route.id}`;
+    const t = setTimeout(() => prefetchFlight(key, points, route.peaks), 3000);
+    return () => {
+      clearTimeout(t);
+      cancelPrefetch(`flight:${key}`);
+    };
+  }, [route.id, points, route.peaks]);
   const estimate = useMemo(() => routeEstimate(points), [points]);
   const [departure, setDeparture] = useState(defaultDeparture);
   const [hover, setHover] = useState<TrackPoint | null>(null);

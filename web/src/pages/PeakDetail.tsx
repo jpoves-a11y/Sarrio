@@ -10,6 +10,7 @@ import { mapboxgl } from "../map/mapbox";
 import { addSurroundingPeaks, peakMarkerElement } from "../map/RouteMap";
 import { TerrainMap } from "../map/TerrainMap";
 import { BadgeMedal } from "./badges";
+import { TrailPrefetch } from "../designer/TrailPrefetch";
 
 /**
  * La ficha de un pico (como `PeakDetailView`): su relieve en 3D con los picos de alrededor y tus
@@ -36,6 +37,7 @@ export function PeakDetail() {
 
   return (
     <div className="page">
+      <TrailPrefetch point={peak} />
       <button className="btn ghost small back" onClick={() => navigate(-1)}>
         <ArrowLeft size={16} /> Volver
       </button>

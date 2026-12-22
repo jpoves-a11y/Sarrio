@@ -60,6 +60,7 @@ export interface Requests {
   /** Descarga la zona si los puntos se salen de la que hay (`margin` en metros). */
   ensure: (points: GeoPoint[], margin: number) => Overlay | null;
   covers: (points: GeoPoint[], margin: number) => boolean;
+  prefetch: (points: GeoPoint[], margin: number) => void;
   compute: (design: RouteDesign, peaks: PeakLike[]) => DesignResult | null;
   approaches: (destination: Waypoint, profile: RouteProfile) => ApproachOption[];
   starts: (target: GeoPoint, profile: RouteProfile) => Start[];

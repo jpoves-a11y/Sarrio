@@ -10,6 +10,7 @@ import { ACCENT, mapboxgl } from "../map/mapbox";
 import { TerrainMap } from "../map/TerrainMap";
 import { peakEntries, type PeakEntry } from "./Summits";
 import { PeakSearch } from "../app/PeakSearch";
+import { TrailPrefetch } from "../designer/TrailPrefetch";
 import { peakMarkerElement } from "../map/RouteMap";
 import type { PeakRef } from "../api/types";
 
@@ -165,6 +166,7 @@ export function GlobePage() {
         <PeakSearch onPick={flyToFound} focusKey={focusSearch} />
         {selected ? (
           <div className="appear">
+            <TrailPrefetch point={selected.peak} />
             <button
               className="btn ghost small"
               style={{ float: "right" }}

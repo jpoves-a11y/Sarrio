@@ -54,6 +54,8 @@ import Testing
         let counts = query.range(of: ".w out count;"), ways = query.range(of: ".w out body geom qt;")
         #expect(counts != nil && ways != nil)
         if let counts, let ways { #expect(counts.lowerBound < ways.lowerBound) }
+        // Consulta ligera: se admite antes con los servidores llenos
+        #expect(query.hasPrefix("[out:json][timeout:60][maxsize:134217728];"))
         // La de una caja, igual
         #expect(OverpassTrails.query(south: 41.7, west: -1.9, north: 41.8, east: -1.8) == OverpassTrails.query(boxes: [
             TrailBox(south: 41.7, west: -1.9, north: 41.8, east: -1.8),

@@ -14,7 +14,9 @@ import { useAsync } from "../lib/useAsync";
 import { isStandard } from "../map/mapLook";
 import { mapLook } from "../map/mapLook";
 import { TerrainMap } from "../map/TerrainMap";
-import { preloadViews, ReplayScene, replayStats } from "../replay/scene";
+import { AheadLoader, FrameWatch, preloadViews, untilReady } from "../map/preload";
+import { setPrefetchPaused } from "../map/prefetch";
+import { cameraOptions, ReplayScene, replayStats } from "../replay/scene";
 import { ShareVideoDialog, type FlightSource } from "../replay/ShareVideo";
 
 /** El vuelo 3D de una salida (como `ActivityReplayView`). */
@@ -47,6 +49,7 @@ function activitySource(d: ActivityDetail): FlightSource {
     peaks: d.ascents.map((a) => a.peak),
     startAt: d.activity.startAt,
     durationS: d.activity.durationS,
+    cacheKey: `act:${d.activity.id}:${d.track.reduce((n, seg) => n + seg.length, 0)}`,
   };
 }
 
@@ -62,6 +65,7 @@ function plannedSource(d: PlannedRouteDetail, departure: number): FlightSource {
     peaks: d.route.peaks,
     startAt: departure,
     durationS: duration,
+    cacheKey: `route:${d.route.id}:${d.route.updatedAt ?? d.route.createdAt}:${departure}`,
   };
 }
 
@@ -78,6 +82,12 @@ function ReplayView({ source }: { source: FlightSource }) {
   const playing = useRef(false);
   const raf = useRef(0);
   const generation = useRef(0);
+  const mapRef = useRef<mapboxgl.Map | null>(null);
+  const watch = useRef<FrameWatch | null>(null);
+  // Carga por delante (5 s) lo que va a salir, de tanda en tanda
+  const ahead = useRef<AheadLoader | null>(null);
+  const holdMs = useRef(0);
+  const [holding, setHolding] = useState(false);
 
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [preload, setPreload] = useState(0);
@@ -99,6 +109,20 @@ function ReplayView({ source }: { source: FlightSource }) {
     setProgress(t / end);
   };
 
+  /** Lo de los próximos segundos del vuelo, a la memoria del mapa. */
+  const preloadAhead = (t: number) => ahead.current?.tick(t);
+
+  /** ¿Está cargado lo que se ve? (sin las capas del vuelo, que cambian en cada fotograma) */
+  const mapReady = () => {
+    try {
+      // El satélite y el relieve (lo que se vería sin cargar); las etiquetas y carreteras, no
+      return watch.current?.ready({ live: true, types: ["raster", "raster-dem", "raster-array"] }) ?? true;
+    } catch {
+      // La red falla una y otra vez: se sigue, no se queda parado para siempre
+      return true;
+    }
+  };
+
   const play = () => {
     const d = director.current, s = scene.current;
     if (!d || !s) return;
@@ -110,7 +134,22 @@ function ReplayView({ source }: { source: FlightSource }) {
       if (!playing.current || !director.current) return;
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
+      // Si lo que se ve aún no ha cargado, el vuelo espera (como un vídeo que carga) en vez de enseñar
+      // zonas sin cargar
+      if (!mapReady()) {
+        holdMs.current += dt * 1000;
+        // Un respiro antes de parar (lo de la memoria suele llegar al momento); después, se espera
+        if (holdMs.current > 120) {
+          if (holdMs.current > 400) setHolding(true);
+          raf.current = requestAnimationFrame(tick);
+          return;
+        }
+      } else if (holdMs.current) {
+        holdMs.current = 0;
+        setHolding(false);
+      }
       elapsed.current += dt;
+      preloadAhead(elapsed.current);
       const frame = director.current.frame(elapsed.current, dt);
       s.apply(frame);
       showFrame(replayStats(s.plan, frame.trail), elapsed.current, director.current.end);
@@ -128,6 +167,11 @@ function ReplayView({ source }: { source: FlightSource }) {
     if (!s) return;
     timeline.current = s.timeline(Number(newSpeed));
     director.current = new ReplayDirector(timeline.current);
+    const map = mapRef.current;
+    if (map) {
+      const views = ReplayDirector.cameraSchedule(timeline.current, { every: 0.25 }).map((c) => ({ t: c.t, view: cameraOptions(map, c.camera) }));
+      ahead.current = new AheadLoader(map, views, 5, { chunk: 6 });
+    }
     elapsed.current = 0;
     const frame = director.current.frame(0, 0);
     s.apply(frame);
@@ -142,29 +186,53 @@ function ReplayView({ source }: { source: FlightSource }) {
     const { director: d, frame } = ReplayScene.directorAt(tl, fraction * end);
     director.current = d;
     elapsed.current = fraction * end;
+    ahead.current?.reset(elapsed.current);
+    preloadAhead(elapsed.current);
     s.apply(frame);
     showFrame(replayStats(s.plan, frame.trail), elapsed.current, end);
   };
 
-  useEffect(() => () => stop(), []);
+  // Mientras se ve el vuelo, nada se precarga en segundo plano (la red, para el vuelo)
+  useEffect(() => {
+    setPrefetchPaused(true);
+    return () => {
+      stop();
+      watch.current?.dispose();
+      setPrefetchPaused(false);
+    };
+  }, []);
 
   const ready = async (map: mapboxgl.Map) => {
     const run = ++generation.current;
+    const cancelled = () => run !== generation.current;
     stop();
     setPhase("loading");
     setPreload(0);
     try {
+      mapRef.current = map;
+      watch.current?.dispose();
+      watch.current = new FrameWatch(map);
+      // Para medir (pruebas): qué falta por cargar
+      (globalThis as { __sarrioFlightWatch?: FrameWatch }).__sarrioFlightWatch = watch.current;
       const s = new ReplayScene(map, track, peaks, source.startAt, source.durationS, isStandard(mapLook.get().kind));
       s.setup();
       scene.current = s;
       restart();
-      // Precarga del arranque (como la app): el vuelo y los primeros segundos de marcha
-      await preloadViews(map, ReplayDirector.startCameras(timeline.current!), setPreload, () => run !== generation.current);
-      if (run !== generation.current) return;
+      // Precarga del arranque (como la app): el vuelo y los primeros segundos de marcha, en paralelo y
+      // en la memoria del mapa
+      const start = ReplayDirector.startCameras(timeline.current!).map((c) => cameraOptions(map, c));
+      await preloadViews(map, start, { onProgress: (f) => setPreload(f * 0.9), isCancelled: cancelled, keep: true, chunk: 6, concurrency: 3 });
+      if (cancelled()) return;
       restart();
+      // Y no empieza hasta que lo primero que se ve está cargado del todo
+      await untilReady(map, watch.current, { isCancelled: cancelled });
+      if (cancelled()) return;
+      setPreload(1);
       setPhase("ready");
+      preloadAhead(0);
       play();
     } catch (e) {
+      if ((e as Error).name === "AbortError" || cancelled()) return;
       setError((e as Error).message);
       setPhase("error");
     }
@@ -221,6 +289,11 @@ function ReplayView({ source }: { source: FlightSource }) {
         </div>
       )}
 
+      {phase === "ready" && holding && (
+        <div className="replay-buffering card floating" role="status">
+          <span className="spinner" /> Cargando el mapa…
+        </div>
+      )}
       {phase === "ready" && (
         <footer className="replay-controls card floating appear">
           <button className="btn primary small" onClick={() => (isPlaying ? stop() : play())} aria-label={isPlaying ? "Pausa" : "Reproducir"}>

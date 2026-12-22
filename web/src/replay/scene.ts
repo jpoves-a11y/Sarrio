@@ -5,6 +5,7 @@ import { lightPreset } from "../kit/replay/sun";
 import { slopeGradientExpression, slopeStops } from "../kit/slope";
 import type { TrackPoint } from "../kit/types";
 import { fmtMeters } from "../lib/format";
+import { flightCamera } from "../map/camera";
 import { ACCENT, mapboxgl } from "../map/mapbox";
 
 /**
@@ -18,14 +19,18 @@ export interface ReplaySummit {
   distance: number;
 }
 
-/** Campo de visión vertical de Mapbox GL (36,87°). */
-const FOV = 0.6435011087932844;
-
 export class ReplayScene {
   readonly plan: ReplayPlan;
   readonly summits: ReplaySummit[];
   private lastPreset: string | null = null;
   private lastReached = -1;
+  /**
+   * El vídeo dibuja al montañero él mismo, encima (`hiker`): moverlo en una fuente GeoJSON obliga a
+   * esperar al trabajador de Mapbox en cada fotograma.
+   */
+  overlayHiker = false;
+  /** Dónde está el montañero en el último fotograma (si se ve). */
+  hiker: { lat: number; lon: number } | null = null;
 
   constructor(
     readonly map: mapboxgl.Map,
@@ -130,10 +135,16 @@ export class ReplayScene {
     const trim: [number, number] = fraction >= 0.9999 ? [0, 0] : [Math.max(0.000001, fraction), 1];
     map.setPaintProperty("replay-route", "line-trim-offset", trim);
     map.setPaintProperty("replay-route-casing", "line-trim-offset", trim);
-    (map.getSource("replay-hiker") as mapboxgl.GeoJSONSource | undefined)?.setData(point(frame.hiker));
-    const hikerVisible = frame.showsHiker ? "visible" : "none";
-    map.setLayoutProperty("replay-hiker", "visibility", hikerVisible);
-    map.setLayoutProperty("replay-hiker-halo", "visibility", hikerVisible);
+    this.hiker = frame.showsHiker ? frame.hiker : null;
+    if (!this.overlayHiker) {
+      (map.getSource("replay-hiker") as mapboxgl.GeoJSONSource | undefined)?.setData(point(frame.hiker));
+      const hikerVisible = frame.showsHiker ? "visible" : "none";
+      map.setLayoutProperty("replay-hiker", "visibility", hikerVisible);
+      map.setLayoutProperty("replay-hiker-halo", "visibility", hikerVisible);
+    } else if (map.getLayoutProperty("replay-hiker", "visibility") !== "none") {
+      map.setLayoutProperty("replay-hiker", "visibility", "none");
+      map.setLayoutProperty("replay-hiker-halo", "visibility", "none");
+    }
 
     const reached = frame.isRevealed ? this.summits.length : this.summits.filter((s) => s.distance <= frame.run + 1).length;
     if (reached !== this.lastReached) {
@@ -178,12 +189,7 @@ export class ReplayScene {
 
 /** Centro, zoom, inclinación y rumbo de Mapbox para una cámara a `distance` metros. */
 export function cameraOptions(map: mapboxgl.Map, camera: ReplayCamera): mapboxgl.CameraOptions {
-  const height = map.getContainer().clientHeight || 800;
-  const metersPerPixelAtZoom0 = (40_075_016.686 * Math.cos((camera.center.lat * Math.PI) / 180)) / 512;
-  const cameraToCenterPx = (0.5 / Math.tan(FOV / 2)) * height;
-  const zoom = Math.log2((cameraToCenterPx * metersPerPixelAtZoom0) / Math.max(1, camera.distance));
-  const bearing = ((camera.heading % 360) + 360) % 360;
-  return { center: [camera.center.lon, camera.center.lat], zoom: Math.max(0, Math.min(17, zoom)), pitch: Math.min(80, camera.pitch), bearing };
+  return flightCamera(map.getContainer().clientHeight || 800, camera);
 }
 
 const point = (p: { lat: number; lon: number }): GeoJSON.Feature => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [p.lon, p.lat] } });
@@ -248,42 +254,4 @@ export function replayStats(plan: ReplayPlan, run: number) {
     ele: ele == null ? null : fmtMeters(ele),
     gain: ele == null ? null : `+${fmtMeters(plan.elevationGain(d))}`,
   };
-}
-
-/**
- * Espera a que el mapa tenga dibujado todo lo de la vista (o a un tope), para precargar o para
- * sacar un fotograma completo.
- */
-export function waitForTiles(map: mapboxgl.Map, timeout = 2500): Promise<void> {
-  return new Promise((resolve) => {
-    if (map.areTilesLoaded() && map.loaded()) {
-      resolve();
-      return;
-    }
-    const done = () => {
-      clearTimeout(t);
-      map.off("idle", done);
-      resolve();
-    };
-    const t = setTimeout(done, timeout);
-    map.on("idle", done);
-  });
-}
-
-/**
- * Precarga las vistas por las que pasará la cámara (`onProgress` de 0 a 1): pide en paralelo las
- * teselas de cada vista sin moverse ni dibujar (`preloadOnly` de Mapbox), por tandas, y espera a
- * que lleguen. Mucho más rápido que ir de vista en vista dibujándolas.
- */
-export async function preloadViews(map: mapboxgl.Map, cameras: ReplayCamera[], onProgress: (f: number) => void, isCancelled: () => boolean = () => false) {
-  const batch = 12;
-  for (let i = 0; i < cameras.length; i += batch) {
-    if (isCancelled()) return;
-    for (const camera of cameras.slice(i, i + batch)) {
-      // `jumpTo` con `preloadOnly` (con `easeTo` y duración 0, Mapbox divide 0/0 y se cuelga)
-      map.jumpTo({ ...cameraOptions(map, camera), preloadOnly: true } as mapboxgl.CameraOptions);
-    }
-    await waitForTiles(map, 8000);
-    onProgress(Math.min(1, (i + batch) / cameras.length));
-  }
 }

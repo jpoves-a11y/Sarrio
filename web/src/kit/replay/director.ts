@@ -311,6 +311,33 @@ export class ReplayDirector {
     return cameras;
   }
 
+  /**
+   * La cámara del vuelo cada `every` segundos (y al final), con su instante: para cargar por delante
+   * lo que va a salir (el vídeo y el vuelo en pantalla). Es el mismo director, a 30 fps.
+   */
+  static cameraSchedule(timeline: ReplayTimeline, o: { from?: number; until?: number; every?: number } = {}): { t: number; camera: ReplayCamera }[] {
+    const director = new ReplayDirector(timeline);
+    const end = Math.min(director.end, o.until ?? director.end);
+    const from = o.from ?? 0;
+    const every = o.every ?? 0.2;
+    const step = 1 / 30;
+    const out: { t: number; camera: ReplayCamera }[] = [];
+    let next = from;
+    let previous = 0;
+    let last: { t: number; camera: ReplayCamera } | null = null;
+    for (let elapsed = 0; elapsed <= end + 1e-9; elapsed += step) {
+      const frame = director.frame(elapsed, elapsed - previous);
+      previous = elapsed;
+      last = { t: elapsed, camera: frame.camera };
+      if (elapsed + 1e-9 >= next) {
+        out.push(last);
+        next += every;
+      }
+    }
+    if (last && out.at(-1) !== last) out.push(last);
+    return out;
+  }
+
   static startCameras(timeline: ReplayTimeline): ReplayCamera[] {
     return [...ReplayDirector.preloadCameras(timeline, timeline.runStart + 5), timeline.overviewCamera];
   }

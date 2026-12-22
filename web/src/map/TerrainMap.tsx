@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Layers } from "lucide-react";
-import { applyMountainLook, mapboxgl, mapboxToken, type LookOptions } from "./mapbox";
+import { tuneMapbox, applyMountainLook, mapboxgl, mapboxToken, type LookOptions } from "./mapbox";
 import { MAP_LOOK_TITLES, mapLook, STYLE_URLS, useMapLook, type MapLookKind, type MapLookState } from "./mapLook";
 
 export interface TerrainMapProps {
@@ -83,7 +83,10 @@ function TerrainMapInner({
         antialias: true,
         preserveDrawingBuffer,
         cooperativeGestures: false,
+        // Más teselas en memoria que las de serie: volver a una vista no vuelve a cargarla
+        minTileCacheSize: 120,
       });
+      tuneMapbox(map);
       if (interactive) map.addControl(new mapboxgl.NavigationControl({ visualizePitch: true }), "top-right");
       map.on("style.load", () => {
         if (!map) return;

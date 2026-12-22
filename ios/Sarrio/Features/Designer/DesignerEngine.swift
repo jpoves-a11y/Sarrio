@@ -77,21 +77,26 @@ actor DesignerEngine {
     /// Descarga y monta la zona. `phase` cuenta lo que se está haciendo (llega desde cualquier hilo).
     func load(_ area: Bounds, phase: @escaping @Sendable (DesignerLoading) -> Void) async throws -> TrailOverlay {
         let box = TrailBox(south: area.south, west: area.west, north: area.north, east: area.east)
-        let data = try await TrailDataService.trails(in: box) { phase(.trails($0)) }
-        // Los senderos llegan por teselas enteras: la zona cargada es la de las teselas
+        // Los senderos llegan por teselas enteras: la zona cargada es la de las teselas, y se sabe antes
+        // de pedirla, así que el relieve se baja a la vez que los senderos
         let tiles = TrailTile.covering(box).map(\.box)
         let loaded = tiles.dropFirst().reduce(tiles.first ?? box) { $0.union($1) }
         let snapped = Bounds(south: loaded.south, west: loaded.west, north: loaded.north, east: loaded.east)
-        phase(.relief(done: 0, total: 0))
         let center = snapped.center
         let radius = Geo.distance(snapped.south, snapped.west, snapped.north, snapped.east) / 2 + 500
-        let terrain = await TerrainTileStore.model(around: center.lat, lon: center.lon, radius: radius) { done, total in
-            phase(.relief(done: done, total: total))
+        // Mientras llegan los senderos se enseña su progreso; después, el del relieve (que suele estar ya)
+        let relief = ReliefProgress()
+        async let terrain = TerrainTileStore.model(around: center.lat, lon: center.lon, radius: radius) { done, total in
+            if relief.update(done: done, total: total) { phase(.relief(done: done, total: total)) }
         }
+        let data = try await TrailDataService.trails(in: box) { phase(.trails($0)) }
+        let counts = relief.trailsFinished()
+        phase(.relief(done: counts.done, total: counts.total))
+        let model = await terrain
         phase(.network)
-        let network = TrailNetwork(data: data) { terrain.elevation(lat: $0, lon: $1) }
+        let network = TrailNetwork(data: data) { model.elevation(lat: $0, lon: $1) }
         self.data = data
-        self.terrain = terrain
+        self.terrain = model
         designer = RouteDesigner(network: network)
         bounds = snapped
         return Self.overlay(data)
@@ -153,5 +158,29 @@ actor DesignerEngine {
             if marked.contains(way.id) { lines[.marked, default: []].append(way.points) }
         }
         return TrailOverlay(lines: lines, places: data.places)
+    }
+}
+
+/// El progreso del relieve mientras se bajan a la vez los senderos (llega desde cualquier hilo).
+private final class ReliefProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var trailsDone = false
+    private var done = 0
+    private var total = 0
+
+    /// Guarda la cuenta; `true` si ya se puede enseñar (los senderos han llegado).
+    func update(done: Int, total: Int) -> Bool {
+        lock.withLock {
+            self.done = done
+            self.total = total
+            return trailsDone
+        }
+    }
+
+    func trailsFinished() -> (done: Int, total: Int) {
+        lock.withLock {
+            trailsDone = true
+            return (done, total)
+        }
     }
 }

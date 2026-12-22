@@ -2,18 +2,26 @@ import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import type { PeakRef } from "../api/types";
 import { ReplayDirector } from "../kit/replay/director";
 import type { TrackPoint } from "../kit/types";
-import { applyMountainLook, mapboxgl, mapboxToken } from "../map/mapbox";
+import { ACCENT, applyMountainLook, mapboxgl, mapboxToken, tuneMapbox } from "../map/mapbox";
 import { isStandard, mapLook, STYLE_URLS } from "../map/mapLook";
-import { preloadViews, ReplayScene, replayStats, waitForTiles } from "./scene";
+import { AheadLoader, FrameWatch, preloadViews, untilReady } from "../map/preload";
+import { setPrefetchPaused } from "../map/prefetch";
+import { cameraOptions, ReplayScene, replayStats } from "./scene";
 
 /**
  * «Compartir en 3D» en la web: el vídeo del vuelo, fotograma a fotograma y no en directo.
  *
- * Cada fotograma se coloca con el director a 30 fps exactos, se espera a que el mapa tenga lo
- * suyo y se compone con las cifras, la marca de Sarrio y la atribución de Mapbox. Lo codifica el
- * navegador (WebCodecs, H.264 por hardware) y se mete en un MP4. Así no se pierde ningún fotograma
- * y, con el mapa ya cargado, va más rápido que el propio vuelo. Sin WebCodecs (navegadores
- * antiguos) se graba en directo con MediaRecorder (WebM).
+ * 1. Las teselas del vuelo (la cámara cada 0,2 s) se piden en orden: los primeros 4 s antes de
+ *    empezar y el resto, por delante del fotograma que se crea, de tanda en tanda.
+ * 2. Cada fotograma se coloca con el director a 30 fps exactos y se dibuja en el momento, sin esperar
+ *    al refresco de la pantalla (funciona igual con la pestaña oculta).
+ * 3. **Ningún fotograma entra en el vídeo hasta que todo lo que se ve está cargado** (`untilReady`):
+ *    sin tiempos de espera que dejen pasar uno a medias. Las teselas de los próximos 5 s se guardan
+ *    en la memoria del mapa para no tener que esperar. Si la red deja de responder, se para con un
+ *    aviso: nunca un vídeo con huecos.
+ * 4. Encima, una capa fija dibujada una vez (sombra, título, marca y atribución) y las cifras, que se
+ *    redibujan solo cuando cambian. Lo codifica el navegador (WebCodecs, H.264 por hardware si lo
+ *    hay) en un MP4. Sin WebCodecs (navegadores antiguos) se graba en directo con MediaRecorder.
  */
 export type VideoFormatId = "vertical" | "square" | "landscape";
 
@@ -26,6 +34,9 @@ export const VIDEO_FORMATS: Record<VideoFormatId, { width: number; height: numbe
 export const FPS = 30;
 /** Tras llegar, un poco del giro final (el vídeo dura lo que el vuelo, como en la app). */
 const ORBIT_TAIL = 2;
+/** Segundos de vuelo que se cargan antes de empezar y por delante del fotograma, en la memoria del mapa. */
+const HEAD = 4;
+const LOOKAHEAD = 5;
 
 export interface VideoProgress {
   phase: "map" | "frames" | "finishing";
@@ -56,6 +67,18 @@ export interface VideoInput {
   onProgress: (p: VideoProgress) => void;
 }
 
+/** Lo que ha pasado al crear el último vídeo (para medir y comprobar). */
+export interface VideoStats {
+  frames: number;
+  preloadMs: number;
+  framesMs: number;
+  waitMs: number;
+  waitedFrames: number;
+  /** Fotogramas metidos con algo del mapa sin cargar: tiene que ser 0. */
+  incomplete: number;
+  hardware: boolean;
+}
+
 export const canEncodeMp4 = () => typeof window !== "undefined" && "VideoEncoder" in window && "VideoFrame" in window;
 
 export async function renderReplayVideo(input: VideoInput): Promise<VideoResult> {
@@ -64,6 +87,7 @@ export async function renderReplayVideo(input: VideoInput): Promise<VideoResult>
   const token = await mapboxToken();
   if (!token) throw new Error("Falta el token de Mapbox de la web.");
   mapboxgl.accessToken = token;
+  setPrefetchPaused(true);
 
   await Promise.all([document.fonts.load(`700 40px Geist`), document.fonts.load(`600 20px Geist`), document.fonts.load(`500 14px Geist`)]).catch(() => undefined);
   const [mark, wordmark, mapboxLogo] = await Promise.all([loadImage("/brand/sarrio-mark.svg"), loadImage("/brand/wordmark.png"), mapboxLogoImage()]);
@@ -83,11 +107,17 @@ export async function renderReplayVideo(input: VideoInput): Promise<VideoResult>
     antialias: true,
     attributionControl: false,
     fadeDuration: 0,
-    // Las teselas precargadas de todo el vuelo tienen que caber en la caché
-    maxTileCacheSize: 4000,
+    // Las teselas de los próximos segundos tienen que caber en la memoria
+    minTileCacheSize: 240,
+    maxTileCacheSize: 1200,
     center: [input.track[0]!.lon, input.track[0]!.lat],
     zoom: 10,
   });
+  tuneMapbox(map);
+  const watch = new FrameWatch(map);
+  const stats: VideoStats = { frames: 0, preloadMs: 0, framesMs: 0, waitMs: 0, waitedFrames: 0, incomplete: 0, hardware: false };
+  (globalThis as { __sarrioVideoStats?: VideoStats }).__sarrioVideoStats = stats;
+  const cancelled = () => input.signal.aborted;
 
   try {
     await new Promise<void>((resolve, reject) => {
@@ -96,54 +126,79 @@ export async function renderReplayVideo(input: VideoInput): Promise<VideoResult>
     });
     applyMountainLook(map, { look, places: false, exaggeration: 1.4 });
     const scene = new ReplayScene(map, input.track, input.peaks, input.startAt, input.durationS, isStandard(look.kind));
+    scene.overlayHiker = true;
     scene.setup();
     const timeline = scene.timeline(input.speed);
     const seconds = timeline.total + ORBIT_TAIL;
-    const frames = Math.ceil(seconds * FPS);
+    // Solo para pruebas: crear solo los primeros fotogramas (la web nunca lo pone)
+    const limit = (globalThis as { __sarrioVideoFrameLimit?: number }).__sarrioVideoFrameLimit;
+    const frames = Math.min(Math.ceil(seconds * FPS), limit ?? Infinity);
+    stats.frames = frames;
 
-    // 1. Cargar antes las vistas por las que pasa la cámara (el 20 % de la barra)
-    const cameras = ReplayDirector.preloadCameras(timeline, seconds);
-    await preloadViews(map, cameras, (f) => input.onProgress({ phase: "map", fraction: f * 0.2, remaining: null }), () => input.signal.aborted);
-    if (input.signal.aborted) throw abortError();
+    // 1. Las teselas del vuelo, en orden: los primeros segundos antes de empezar (en la memoria del
+    //    mapa) y el resto por delante mientras se crea, de tanda en tanda (`AheadLoader`)
+    const schedule = ReplayDirector.cameraSchedule(timeline, { until: seconds, every: 0.2 }).map((s) => ({ t: s.t, view: cameraOptions(map, s.camera) }));
+    const head = schedule.filter((s) => s.t <= HEAD).map((s) => s.view);
+    const preloadStart = performance.now();
+    await preloadViews(map, head, {
+      onProgress: (f) => input.onProgress({ phase: "map", fraction: f * 0.15, remaining: null }),
+      isCancelled: cancelled,
+      keep: true,
+      chunk: 6,
+      concurrency: 3,
+    });
+    stats.preloadMs = performance.now() - preloadStart;
+    if (cancelled()) throw abortError();
+    const ahead = new AheadLoader(map, schedule, LOOKAHEAD, { chunk: 8, isCancelled: cancelled });
+    ahead.reset(HEAD);
 
-    // 2. El lienzo del vídeo: el mapa y, encima, las cifras y las marcas
+    // 2. El lienzo del vídeo: el mapa, la capa fija y las cifras
     const out = document.createElement("canvas");
     out.width = width;
     out.height = height;
     const ctx = out.getContext("2d", { alpha: false })!;
-    const overlay = { title: input.title, date: input.date, mark, wordmark, mapboxLogo, satellite: look.kind === "satellite" };
+    const fixed = fixedLayer(width, height, { title: input.title, date: input.date, mark, wordmark, mapboxLogo, satellite: look.kind === "satellite" });
+    const figures = figuresLayer(width, height);
 
     const director = new ReplayDirector(timeline);
     const sink = canEncodeMp4() ? await mp4Sink(width, height) : webmSink(out);
-    let slowWaits = 0;
+    stats.hardware = sink.hardware;
     const framesStarted = performance.now();
     for (let i = 0; i < frames; i++) {
-      if (input.signal.aborted) throw abortError();
+      if (cancelled()) throw abortError();
       const t = i / FPS;
+      // Lo de los próximos segundos, a la memoria del mapa
+      ahead.tick(t);
+
       const frame = director.frame(t, i === 0 ? 0 : 1 / FPS);
       scene.apply(frame);
-      await renderOnce(map);
-      // Si faltan teselas, se espera (menos si el mapa va siempre justo)
-      if (!map.areTilesLoaded()) {
-        const before = performance.now();
-        await waitForTiles(map, slowWaits >= 2 ? 400 : 2000);
-        if (performance.now() - before > 1500) slowWaits++;
-        await renderOnce(map);
+      const before = performance.now();
+      let waited = false;
+      await untilReady(map, watch, { isCancelled: cancelled, onWait: () => (waited = true), settle: true });
+      if (waited) {
+        stats.waitedFrames++;
+        stats.waitMs += performance.now() - before;
       }
+      if (!map.areTilesLoaded()) stats.incomplete++;
       ctx.drawImage(map.getCanvas(), 0, 0, width, height);
-      drawOverlay(ctx, width, height, replayStats(scene.plan, frame.trail), overlay);
+      if (scene.hiker) drawHiker(ctx, map.project([scene.hiker.lon, scene.hiker.lat]), width / (width / 2));
+      ctx.drawImage(fixed, 0, 0);
+      figures.draw(ctx, replayStats(scene.plan, frame.trail));
       await sink.add(out, i);
       const done = (i + 1) / frames;
       const rate = (performance.now() - framesStarted) / 1000 / (i + 1);
-      input.onProgress({ phase: "frames", fraction: 0.2 + done * 0.78, remaining: rate * (frames - i - 1) });
+      input.onProgress({ phase: "frames", fraction: 0.15 + done * 0.83, remaining: rate * (frames - i - 1) });
     }
+    stats.framesMs = performance.now() - framesStarted;
     input.onProgress({ phase: "finishing", fraction: 0.99, remaining: 1 });
     const blob = await sink.finish();
     return { blob, mime: sink.mime, extension: sink.extension, seconds, took: (performance.now() - started) / 1000 };
   } finally {
+    watch.dispose();
     map.remove();
     holder.remove();
     restoreRatio();
+    setPrefetchPaused(false);
   }
 }
 
@@ -154,6 +209,7 @@ export async function renderReplayVideo(input: VideoInput): Promise<VideoResult>
 interface Sink {
   mime: string;
   extension: "mp4" | "webm";
+  hardware: boolean;
   add(canvas: HTMLCanvasElement, index: number): Promise<void>;
   finish(): Promise<Blob>;
 }
@@ -162,29 +218,41 @@ interface Sink {
 async function mp4Sink(width: number, height: number): Promise<Sink> {
   const bitrate = Math.min(40_000_000, Math.max(10_000_000, width * height * 7));
   const candidates = ["avc1.640034", "avc1.640033", "avc1.4d0034", "avc1.42003e"];
-  let codec: string | null = null;
-  for (const c of candidates) {
-    const support = await VideoEncoder.isConfigSupported({ codec: c, width, height, bitrate, framerate: FPS }).catch(() => null);
-    if (support?.supported) {
-      codec = c;
-      break;
+  let config: VideoEncoderConfig | null = null;
+  // Primero por hardware; si no hay, como diga el navegador
+  for (const hardwareAcceleration of ["prefer-hardware", "no-preference"] as const) {
+    for (const codec of candidates) {
+      const c: VideoEncoderConfig = { codec, width, height, bitrate, framerate: FPS, latencyMode: "quality", avc: { format: "avc" }, hardwareAcceleration };
+      const support = await VideoEncoder.isConfigSupported(c).catch(() => null);
+      if (support?.supported) {
+        config = c;
+        break;
+      }
     }
+    if (config) break;
   }
-  if (!codec) throw new Error("Este navegador no sabe crear vídeo H.264.");
+  if (!config) throw new Error("Este navegador no sabe crear vídeo H.264.");
   const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width, height, frameRate: FPS }, fastStart: "in-memory" });
   let failure: Error | null = null;
   const encoder = new VideoEncoder({
     output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
     error: (e) => (failure = e instanceof Error ? e : new Error(String(e))),
   });
-  encoder.configure({ codec, width, height, bitrate, framerate: FPS, latencyMode: "quality", avc: { format: "avc" } });
+  encoder.configure(config);
+  // Que el codificador no se quede atrás (memoria): se espera a que suelte uno, sin temporizadores
+  // (que el navegador frena en las pestañas ocultas)
+  const drained = () =>
+    new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, 50);
+      encoder.addEventListener("dequeue", () => (clearTimeout(t), resolve()), { once: true });
+    });
   return {
     mime: "video/mp4",
     extension: "mp4",
+    hardware: config.hardwareAcceleration === "prefer-hardware",
     async add(canvas, index) {
       if (failure) throw failure;
-      // Que el codificador no se quede atrás (memoria)
-      while (encoder.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 4));
+      while (encoder.encodeQueueSize > 8) await drained();
       const frame = new VideoFrame(canvas, { timestamp: Math.round((index * 1_000_000) / FPS), duration: Math.round(1_000_000 / FPS) });
       encoder.encode(frame, { keyFrame: index % FPS === 0 });
       frame.close();
@@ -210,6 +278,7 @@ function webmSink(canvas: HTMLCanvasElement): Sink {
   return {
     mime: "video/webm",
     extension: "webm",
+    hardware: false,
     async add(_canvas, index) {
       if (index === 0) {
         recorder.start(1000);
@@ -232,22 +301,6 @@ function webmSink(canvas: HTMLCanvasElement): Sink {
 // ---------------------------------------------------------------------------
 // Mapa y dibujo
 // ---------------------------------------------------------------------------
-
-/** Dibuja ya un fotograma del mapa (y espera a que esté). */
-function renderOnce(map: mapboxgl.Map): Promise<void> {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      resolve();
-    };
-    map.once("render", finish);
-    map.triggerRepaint();
-    // Por si la pestaña no dibuja (oculta): no quedarse colgado
-    setTimeout(finish, 1000);
-  });
-}
 
 /**
  * Mapbox toma la densidad de `window.devicePixelRatio`: se fija mientras se crea el vídeo para que
@@ -287,15 +340,26 @@ async function mapboxLogoImage(): Promise<HTMLImageElement | null> {
   return url ? loadImage(url) : null;
 }
 
-function drawOverlay(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  stats: ReturnType<typeof replayStats>,
-  o: { title: string; date: string; mark: HTMLImageElement | null; wordmark: HTMLImageElement | null; mapboxLogo: HTMLImageElement | null; satellite: boolean },
-) {
+interface OverlayParts {
+  title: string;
+  date: string;
+  mark: HTMLImageElement | null;
+  wordmark: HTMLImageElement | null;
+  mapboxLogo: HTMLImageElement | null;
+  satellite: boolean;
+}
+
+/**
+ * Lo que no cambia en todo el vídeo, dibujado una vez: la sombra de arriba (para leer las cifras
+ * sobre nieve o roca clara, como la app), el título y la fecha, la marca de Sarrio y la atribución
+ * obligatoria de los mapas con el logo de Mapbox.
+ */
+function fixedLayer(w: number, h: number, o: OverlayParts): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
   const u = Math.min(w, h) / 1080; // unidad: 1 en 1080 px
-  // Sombra suave arriba para leer las cifras sobre nieve o roca clara (como la app)
   const shade = ctx.createLinearGradient(0, 0, 0, 420 * u);
   shade.addColorStop(0, "rgba(0,0,0,0.42)");
   shade.addColorStop(0.55, "rgba(0,0,0,0.12)");
@@ -315,18 +379,6 @@ function drawOverlay(
   ctx.fillStyle = "rgba(255,255,255,0.72)";
   ctx.font = `500 ${22 * u}px Geist, sans-serif`;
   ctx.fillText(o.date, w / 2, 126 * u);
-  // Las cifras grandes, centradas
-  const items = [{ v: stats.km, l: "KM" }, ...(stats.ele ? [{ v: stats.ele, l: "ALTITUD" }] : []), ...(stats.gain ? [{ v: stats.gain, l: "DESNIVEL" }] : [])];
-  const gap = 260 * u;
-  items.forEach((it, i) => {
-    const x = w / 2 + (i - (items.length - 1) / 2) * gap;
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `700 ${64 * u}px Geist, sans-serif`;
-    ctx.fillText(it.v, x, 222 * u);
-    ctx.fillStyle = "rgba(255,255,255,0.75)";
-    ctx.font = `600 ${18 * u}px Geist, sans-serif`;
-    ctx.fillText(it.l, x, 252 * u);
-  });
   ctx.restore();
 
   // Marca de Sarrio abajo a la izquierda (en blanco)
@@ -359,6 +411,64 @@ function drawOverlay(
     ctx.drawImage(o.mapboxLogo, w - pad - lw, h - pad - 22 * u - lh, lw, lh);
   }
   ctx.restore();
+  return canvas;
+}
+
+/** El montañero como en el mapa (`replay-hiker`): halo naranja y punto blanco con borde, sobre el relieve. */
+function drawHiker(ctx: CanvasRenderingContext2D, p: { x: number; y: number }, scale: number) {
+  const x = p.x * scale, y = p.y * scale;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, 14 * scale, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(230,106,41,0.25)";
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y, 7 * scale, 0, Math.PI * 2);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.lineWidth = 3 * scale;
+  ctx.strokeStyle = ACCENT;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Las cifras grandes (km, altitud y desnivel), en una franja que se redibuja solo si cambian. */
+function figuresLayer(w: number, h: number) {
+  const u = Math.min(w, h) / 1080;
+  const band = Math.ceil(280 * u);
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = band;
+  const c = canvas.getContext("2d")!;
+  let last = "";
+  return {
+    draw(ctx: CanvasRenderingContext2D, stats: ReturnType<typeof replayStats>) {
+      const key = `${stats.km}|${stats.ele}|${stats.gain}`;
+      if (key !== last) {
+        last = key;
+        c.clearRect(0, 0, w, band);
+        c.save();
+        c.textAlign = "center";
+        c.shadowColor = "rgba(0,0,0,0.5)";
+        c.shadowBlur = 8 * u;
+        c.shadowOffsetY = 2 * u;
+        const items = [{ v: stats.km, l: "KM" }, ...(stats.ele ? [{ v: stats.ele, l: "ALTITUD" }] : []), ...(stats.gain ? [{ v: stats.gain, l: "DESNIVEL" }] : [])];
+        const gap = 260 * u;
+        items.forEach((it, i) => {
+          const x = w / 2 + (i - (items.length - 1) / 2) * gap;
+          c.fillStyle = "#ffffff";
+          c.font = `700 ${64 * u}px Geist, sans-serif`;
+          c.fillText(it.v, x, 222 * u);
+          c.fillStyle = "rgba(255,255,255,0.75)";
+          c.font = `600 ${18 * u}px Geist, sans-serif`;
+          c.fillText(it.l, x, 252 * u);
+        });
+        c.restore();
+      }
+      ctx.drawImage(canvas, 0, 0);
+    },
+  };
 }
 
 /** El título entero: de 30 a 20 px y, si aun así no cabe, partido en dos líneas. Deja puesta la fuente. */

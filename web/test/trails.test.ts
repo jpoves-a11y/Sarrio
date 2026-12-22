@@ -415,6 +415,8 @@ describe("TrailTiles", () => {
     expect(query).toContain(`["footway"!~"^(sidewalk|crossing|traffic_island)$"]`);
     expect(query).toContain(`["service"!~"^(parking_aisle|driveway|drive-through|emergency_access)$"]`);
     expect(query.indexOf(".w out count;")).toBeLessThan(query.indexOf(".w out body geom qt;"));
+    // Consulta ligera: se admite antes con los servidores llenos
+    expect(query.startsWith("[out:json][timeout:60][maxsize:134217728];")).toBe(true);
   });
 
   const moncayoHead = `{

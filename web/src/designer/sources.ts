@@ -37,11 +37,16 @@ export class TrailFailure extends Error {
   }
 }
 
+/**
+ * Se pregunta a los dos a la vez y vale la primera respuesta buena (la otra se cancela).
+ * - overpass.private.coffee: contesta en unos segundos cuando le toca uno de sus nodos buenos; los
+ *   rotos devuelven al momento una página de error. Se reintenta enseguida (`tries`, cada `gap` ms).
+ * - overpass-api.de: datos al día, pero con los servidores llenos hace esperar cerca de un minuto.
+ *   No se cancela mientras el otro reintenta: no pierde su sitio en la cola.
+ */
 const SERVERS = [
-  // Contesta en unos segundos cuando le toca uno de sus nodos buenos; los rotos fallan al momento
-  { url: "https://overpass.private.coffee/api/interpreter", patience: 25_000 },
-  // El principal: datos al día, pero con los servidores llenos hace esperar cerca de un minuto
-  { url: "https://overpass-api.de/api/interpreter", patience: 110_000 },
+  { url: "https://overpass.private.coffee/api/interpreter", patience: 25_000, tries: 4, gap: 1_500 },
+  { url: "https://overpass-api.de/api/interpreter", patience: 110_000, tries: 1, gap: 0 },
 ];
 /** Lado máximo de la zona (grados): unos 40 km. */
 export const MAX_SPAN = 0.36;
@@ -159,32 +164,69 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", () => (clearTimeout(t), reject(new DOMException("Cancelado", "AbortError"))), { once: true });
   });
 
-/** Una consulta, probando los servidores por turnos y esperando más cada vuelta si están saturados. */
+/** Una consulta: los dos servidores a la vez y, si fallan los dos, otra vuelta esperando cada vez más. */
 async function download(boxes: TrailBox[], progress: (p: TrailProgress) => void, signal?: AbortSignal): Promise<{ raw: string; data: TrailData }> {
   const body = "data=" + encodeURIComponent(overpassQuery(boxes));
   const started = Date.now();
   let pause = 2_000;
   let attempt = 1;
   for (;;) {
-    for (const server of SERVERS) {
-      if (signal?.aborted) throw new DOMException("Cancelado", "AbortError");
-      progress({ state: "waiting", since: started });
-      try {
-        const raw = await fetchStreaming(server.url, body, server.patience, progress, signal);
-        // Overpass avisa de los fallos dentro de la respuesta (tiempo agotado, memoria)
-        return { raw, data: decodeOverpass(raw) };
-      } catch (e) {
-        if ((e as Error).name === "AbortError" && signal?.aborted) throw e;
-        if (e instanceof TypeError && typeof navigator !== "undefined" && navigator.onLine === false) throw new TrailFailure("offline");
-        // Saturado, un nodo roto, la respuesta a medias…: el siguiente
-      }
-    }
-    // Todos ocupados: otra vuelta, esperando cada vez más
+    if (signal?.aborted) throw new DOMException("Cancelado", "AbortError");
+    progress({ state: "waiting", since: started });
+    const won = await race(body, progress, signal);
+    if (won) return won;
+    // Los dos ocupados o rotos: otra vuelta, esperando cada vez más
     if (Date.now() - started >= RETRY_BUDGET) throw new TrailFailure("busy");
     attempt++;
     progress({ state: "retrying", at: Date.now() + pause, attempt });
     await sleep(pause, signal);
     pause = Math.min(pause * 2, 12_000);
+  }
+}
+
+/**
+ * Una vuelta: la consulta a los dos servidores a la vez. Vale la primera respuesta buena (JSON de
+ * Overpass sin errores dentro) y la otra se cancela. `null` si ninguno ha contestado bien.
+ */
+async function race(body: string, progress: (p: TrailProgress) => void, signal?: AbortSignal): Promise<{ raw: string; data: TrailData } | null> {
+  const round = new AbortController();
+  const onAbort = () => round.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  // Solo se enseña lo que llega de uno (el primero que empieza a mandar datos)
+  let reporter: string | null = null;
+  const report = (who: string) => (p: TrailProgress) => {
+    if (p.state !== "downloading") return;
+    reporter ??= who;
+    if (reporter === who) progress(p);
+  };
+  const ask = async (server: (typeof SERVERS)[number]) => {
+    for (let k = 0; k < server.tries; k++) {
+      if (round.signal.aborted) throw new DOMException("Cancelado", "AbortError");
+      try {
+        const raw = await fetchStreaming(server.url, body, server.patience, report(server.url), round.signal);
+        // Overpass avisa de los fallos dentro de la respuesta (tiempo agotado, memoria)
+        return { raw, data: decodeOverpass(raw) };
+      } catch (e) {
+        if (round.signal.aborted) throw e;
+        if (e instanceof TypeError && typeof navigator !== "undefined" && navigator.onLine === false) throw new TrailFailure("offline");
+        // Un nodo roto, saturado, la respuesta a medias…: otra vez (si le quedan intentos)
+        if (reporter === server.url) reporter = null;
+        if (k < server.tries - 1) await sleep(server.gap, round.signal);
+      }
+    }
+    throw new Error("sin respuesta");
+  };
+  try {
+    return await Promise.any(SERVERS.map(ask));
+  } catch (e) {
+    if (signal?.aborted) throw new DOMException("Cancelado", "AbortError");
+    const offline = e instanceof AggregateError ? e.errors.find((x) => x instanceof TrailFailure) : null;
+    if (offline) throw offline;
+    return null;
+  } finally {
+    // El que no ha ganado, fuera
+    round.abort();
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 

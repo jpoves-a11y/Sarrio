@@ -291,7 +291,8 @@ export function tileRectangles(tiles: TrailTile[]): TrailBox[] {
 /**
  * Todo lo de varias cajas en una sola consulta. Empieza con tres recuentos (caminos, sus nodos y
  * rutas señalizadas) para saber con los primeros bytes cuánto va a ocupar. Deja fuera aceras, pasos
- * de cebra y accesos a garajes y aparcamientos.
+ * de cebra y accesos a garajes y aparcamientos. Pide 60 s y 128 MB como mucho: con los servidores
+ * llenos, Overpass admite antes las consultas que piden menos (una zona de 0,36° cabe de sobra).
  */
 export function overpassQuery(boxes: TrailBox[]): string {
   const highways = "path|footway|track|bridleway|steps|pedestrian|living_street|cycleway|residential|unclassified|service|tertiary|via_ferrata";
@@ -308,7 +309,7 @@ export function overpassQuery(boxes: TrailBox[]): string {
   const ways = boxes.map((b) => `  ${way}(${overpassBox(b)});`).join("\n");
   const routes = boxes.map((b) => `  rel["route"="hiking"](${overpassBox(b)});`).join("\n");
   const places = boxes.flatMap((b) => placeFilters.map((f) => `  ${f}(${overpassBox(b)});`)).join("\n");
-  return `[out:json][timeout:90][maxsize:268435456];
+  return `[out:json][timeout:60][maxsize:134217728];
 (
 ${ways}
 )->.w;

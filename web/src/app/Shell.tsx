@@ -33,6 +33,24 @@ export function Shell() {
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate]);
 
+  // Al entrar, cuando el navegador está libre: las zonas de tus picos, precargadas en segundo plano
+  // (el módulo de mapas se carga aparte, solo para esto)
+  useEffect(() => {
+    if (!me) return;
+    let alive = true;
+    const t = setTimeout(() => {
+      void import("../map/prefetch").then(({ whenIdle, prefetchPeakZones }) =>
+        whenIdle(() => {
+          if (alive) void api.library().then((l) => alive && prefetchPeakZones(l.ascents), () => undefined);
+        }),
+      );
+    }, 6000);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Novedades de amigos y notificaciones, al cambiar de página y cada minuto
   useEffect(() => {
     let alive = true;

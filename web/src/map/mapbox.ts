@@ -22,6 +22,41 @@ export function mapboxToken(): Promise<string | null> {
   return tokenPromise;
 }
 
+/**
+ * Ajustes de Mapbox para cargar antes (una vez):
+ * - hasta 48 imágenes a la vez (satélite y relieve; Mapbox trae 16 y su servidor va por HTTP/2);
+ * - los trabajadores de Mapbox creados ya, antes del primer mapa (`prewarm`);
+ * - su caché en el navegador (Cache Storage `mapbox-tiles`) con hasta 4.000 teselas en vez de 500,
+ *   para que lo ya visto siga ahí al volver o al recargar. Mapbox solo guarda cada tesela lo que
+ *   dicen sus cabeceras (12 h) y después la vuelve a pedir: más no se puede guardar.
+ */
+let tuned = false;
+export function tuneMapbox(map?: mapboxgl.Map) {
+  if (!tuned) {
+    tuned = true;
+    try {
+      (mapboxgl as unknown as { maxParallelImageRequests: number }).maxParallelImageRequests = 48;
+    } catch {
+      // Versión sin el ajuste
+    }
+    try {
+      mapboxgl.prewarm();
+    } catch {
+      // Sin trabajadores precalentados: se crean con el primer mapa
+    }
+  }
+  if (map && !cacheLimitSet) {
+    cacheLimitSet = true;
+    try {
+      (map as unknown as { _setCacheLimits?: (limit: number, check: number) => void })._setCacheLimits?.(4000, 100);
+    } catch {
+      // Con el límite de siempre
+    }
+  }
+}
+let cacheLimitSet = false;
+tuneMapbox();
+
 export const ACCENT = "#e66a29";
 
 /** Satélite estándar de Mapbox (el mismo que la app) sin etiquetas que distraigan. */

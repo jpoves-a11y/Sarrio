@@ -10,7 +10,7 @@ import { emptyDesign, following, readWaypoints, waypoint, type Ending, type Rout
 import { labelPoints, type Alternative, type NearbyPeak, type NearbyRoute, type Start } from "../kit/trails/suggestions";
 import { defaultProfile, type RouteProfile } from "../kit/trails/router";
 import type { SportType } from "../kit/types";
-import { DesignerClient } from "./client";
+import { adoptPrefetcher, DesignerClient, releaseEngine } from "./client";
 import type { ApproachOption, DesignResult, LoadingPhase, Overlay } from "./protocol";
 
 /**
@@ -30,7 +30,8 @@ let models = 0;
 
 export class DesignerModel {
   readonly id = ++models;
-  private engine = new DesignerClient();
+  // El motor de la precarga de senderos, si la había (lo que está bajando sirve)
+  private engine = adoptPrefetcher() ?? new DesignerClient();
   private listeners = new Set<() => void>();
   version = 0;
 
@@ -86,7 +87,7 @@ export class DesignerModel {
   dispose() {
     this.disposed = true;
     if (this.recomputeTimer) clearTimeout(this.recomputeTimer);
-    this.engine.dispose();
+    releaseEngine(this.engine);
   }
 
   get canUndo() {

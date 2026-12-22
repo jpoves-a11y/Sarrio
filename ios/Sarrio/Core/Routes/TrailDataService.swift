@@ -18,8 +18,8 @@ enum TrailDownloadProgress: Sendable, Equatable {
 /// - Se guardan en el iPhone por teselas (`TrailTile`) 14 días: lo ya descargado no se vuelve a pedir
 ///   (y sirve sin cobertura), y lo que falta va en una sola consulta, porque cada consulta espera su
 ///   turno en el servidor.
-/// - Si un servidor está saturado o falla, se prueba el otro; si fallan los dos, se vuelve a probar
-///   esperando cada vez más (como piden en Overpass), unos tres minutos como mucho.
+/// - Se pregunta a los dos servidores a la vez y vale la primera respuesta buena; si fallan los dos, se
+///   vuelve a probar esperando cada vez más (como piden en Overpass), unos tres minutos como mucho.
 enum TrailDataService {
     enum Failure: LocalizedError {
         case offline
@@ -39,13 +39,19 @@ enum TrailDataService {
         var url: URL
         /// Segundos sin recibir nada antes de darlo por perdido.
         var patience: TimeInterval
+        /// Intentos seguidos en cada vuelta y espera entre ellos.
+        var tries: Int
+        var gap: TimeInterval
     }
 
+    /// Se pregunta a los dos a la vez y vale la primera respuesta buena (la otra se cancela).
     private static let servers = [
         // Contesta en unos segundos cuando le toca uno de sus nodos buenos; los rotos fallan al momento
-        Server(url: URL(string: "https://overpass.private.coffee/api/interpreter")!, patience: 25),
-        // El principal: datos al día, pero con los servidores llenos hace esperar cerca de un minuto
-        Server(url: URL(string: "https://overpass-api.de/api/interpreter")!, patience: 110),
+        // con una página de error: se vuelve a probar enseguida
+        Server(url: URL(string: "https://overpass.private.coffee/api/interpreter")!, patience: 25, tries: 4, gap: 1.5),
+        // El principal: datos al día, pero con los servidores llenos hace esperar cerca de un minuto. No
+        // se cancela mientras el otro reintenta: no pierde su sitio en la cola
+        Server(url: URL(string: "https://overpass-api.de/api/interpreter")!, patience: 110, tries: 1, gap: 0),
     ]
     /// Lado máximo de la zona (grados): unos 40 km.
     private static let maxSpan = 0.36
@@ -114,7 +120,7 @@ enum TrailDataService {
 
     // MARK: - Descarga
 
-    /// Una consulta, probando los servidores por turnos y esperando más cada vuelta si están saturados.
+    /// Una consulta: los dos servidores a la vez y, si fallan los dos, otra vuelta esperando cada vez más.
     private static func download(_ boxes: [TrailBox], progress: @escaping @Sendable (TrailDownloadProgress) -> Void) async throws -> (Data, TrailData) {
         let query = OverpassTrails.query(boxes: boxes)
         // Formulario: todo lo que no sea letra o número, codificado (la consulta lleva = ; [ ] " …)
@@ -123,32 +129,79 @@ enum TrailDataService {
         var pause: TimeInterval = 2
         var attempt = 1
         while true {
-            for server in servers {
-                try Task.checkCancellation()
-                progress(.waiting(since: started))
-                do {
-                    let raw = try await OverpassDownload.data(body: body, server: server.url, patience: server.patience) { received, expected in
-                        progress(.downloading(received: received, expected: expected))
-                    }
-                    // Overpass avisa de los fallos dentro de la respuesta (tiempo agotado, memoria)
-                    return (raw, try OverpassTrails.decode(raw))
-                } catch let error as URLError where [URLError.Code.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff].contains(error.code) {
-                    throw Failure.offline
-                } catch let error as URLError where error.code == .cancelled && Task.isCancelled {
-                    throw CancellationError()
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    // Saturado, un nodo roto, la respuesta a medias…: el siguiente
-                    continue
-                }
-            }
-            // Todos ocupados: otra vuelta, esperando cada vez más
+            try Task.checkCancellation()
+            progress(.waiting(since: started))
+            if let won = try await race(body: body, progress: progress) { return won }
+            // Los dos ocupados o rotos: otra vuelta, esperando cada vez más
             guard Date().timeIntervalSince(started) < retryBudget else { throw Failure.busy }
             attempt += 1
             progress(.retrying(at: Date().addingTimeInterval(pause), attempt: attempt))
             try await Task.sleep(for: .seconds(pause))
             pause = min(pause * 2, 12)
+        }
+    }
+
+    /// Una vuelta: la consulta a los dos servidores a la vez. Vale la primera respuesta buena (JSON de
+    /// Overpass sin errores dentro) y la otra se cancela. nil si ninguno ha contestado bien.
+    private static func race(body: Data, progress: @escaping @Sendable (TrailDownloadProgress) -> Void) async throws -> (Data, TrailData)? {
+        // Solo se enseña lo que llega de uno (el primero que empieza a mandar datos)
+        let reporter = Reporter()
+        return try await withThrowingTaskGroup(of: (Data, TrailData)?.self) { group in
+            for server in servers {
+                group.addTask {
+                    for attempt in 0 ..< server.tries {
+                        try Task.checkCancellation()
+                        do {
+                            let raw = try await OverpassDownload.data(body: body, server: server.url, patience: server.patience) { received, expected in
+                                if reporter.claim(server.url) { progress(.downloading(received: received, expected: expected)) }
+                            }
+                            // Overpass avisa de los fallos dentro de la respuesta (tiempo agotado, memoria)
+                            return (raw, try OverpassTrails.decode(raw))
+                        } catch let error as URLError where [URLError.Code.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff].contains(error.code) {
+                            throw Failure.offline
+                        } catch let error as URLError where error.code == .cancelled && Task.isCancelled {
+                            throw CancellationError()
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch {
+                            // Un nodo roto, saturado, la respuesta a medias…: otra vez (si le quedan intentos)
+                            reporter.release(server.url)
+                            if attempt < server.tries - 1 { try await Task.sleep(for: .seconds(server.gap)) }
+                        }
+                    }
+                    return nil
+                }
+            }
+            do {
+                while let result = try await group.next() {
+                    if let result {
+                        // El que no ha ganado, fuera
+                        group.cancelAll()
+                        return result
+                    }
+                }
+                return nil
+            } catch {
+                group.cancelAll()
+                throw error
+            }
+        }
+    }
+
+    /// Qué servidor enseña su progreso (el primero que manda datos).
+    private final class Reporter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var owner: URL?
+
+        func claim(_ url: URL) -> Bool {
+            lock.withLock {
+                if owner == nil { owner = url }
+                return owner == url
+            }
+        }
+
+        func release(_ url: URL) {
+            lock.withLock { if owner == url { owner = nil } }
         }
     }
 

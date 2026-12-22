@@ -299,7 +299,8 @@ public enum OverpassTrails {
     /// Empieza con tres recuentos (caminos, sus nodos y rutas señalizadas) para saber, con los primeros
     /// bytes, cuánto va a ocupar la respuesta (`expectedSize(prefix:)`). Deja fuera las aceras, los
     /// pasos de cebra y los accesos a garajes y aparcamientos: en los pueblos son muchos y no hacen falta
-    /// (las calles ya están).
+    /// (las calles ya están). Pide 60 s y 128 MB como mucho: con los servidores llenos, Overpass admite
+    /// antes las consultas que piden menos (una zona de 0,36° cabe de sobra).
     public static func query(boxes: [TrailBox]) -> String {
         let highways = "path|footway|track|bridleway|steps|pedestrian|living_street|cycleway|residential|unclassified|service|tertiary|via_ferrata"
         let way = #"way["highway"~"^(\#(highways))$"]["footway"!~"^(sidewalk|crossing|traffic_island)$"]["service"!~"^(parking_aisle|driveway|drive-through|emergency_access)$"]"#
@@ -316,7 +317,7 @@ public enum OverpassTrails {
         let routes = boxes.map { #"  rel["route"="hiking"]"# + "(\($0.overpass));" }.joined(separator: "\n")
         let places = boxes.flatMap { box in placeFilters.map { "  \($0)(\(box.overpass));" } }.joined(separator: "\n")
         return """
-        [out:json][timeout:90][maxsize:268435456];
+        [out:json][timeout:60][maxsize:134217728];
         (
         \(ways)
         )->.w;

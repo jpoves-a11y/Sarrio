@@ -157,4 +157,16 @@ describe("SunPosition", () => {
     expect(lightPreset(aneto, noon)).toBe("day");
     expect(lightPreset(aneto, night)).toBe("night");
   });
+
+  it("el horario de cámaras va en orden, cada 0,2 s y hasta el final", () => {
+    const t = new ReplayTimeline(plan());
+    const end = new ReplayDirector(t).end;
+    const schedule = ReplayDirector.cameraSchedule(t);
+    expect(schedule.length).toBeGreaterThan(end / 0.2 - 2);
+    expect(schedule.every((s, i) => i === 0 || s.t > schedule[i - 1]!.t)).toBe(true);
+    expect(schedule[0]!.t).toBe(0);
+    expect(schedule.at(-1)!.t).toBeGreaterThan(end - 0.1);
+    const late = ReplayDirector.cameraSchedule(t, { from: 5, until: 8, every: 1 });
+    expect(late.map((s) => Math.round(s.t))).toEqual([5, 6, 7, 8]);
+  });
 });
