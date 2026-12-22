@@ -52,6 +52,8 @@ struct DesignerMapView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MapView {
         let mapView = ReplayScene.makeMapView(frame: .zero)
+        // Dos dedos: orbitar alrededor del punto que tocas
+        PivotOrbitGesture.install(on: mapView)
         ReplayScene.setInteractive(true, on: mapView)
         mapView.mapboxMap.setCamera(to: CameraOptions(center: center, zoom: 12.8, bearing: 0, pitch: 45))
         context.coordinator.parent = self

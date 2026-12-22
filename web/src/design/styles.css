@@ -263,6 +263,15 @@ p { margin: 0; }
 .map { position: relative; width: 100%; overflow: hidden; background: #1d2a1f; }
 .map.rounded { border-radius: var(--r-hero); box-shadow: var(--e-high); }
 .map .mapboxgl-ctrl-logo, .map .mapboxgl-ctrl-attrib { opacity: 0.7; }
+/* El punto alrededor del que se orbita (Ctrl + arrastrar, botón derecho o dos dedos) */
+.orbit-pivot {
+  position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%;
+  border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.3);
+  pointer-events: none; z-index: 2;
+}
+.orbit-pivot::after {
+  content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--accent);
+}
 .map-missing { display: grid; place-items: center; color: rgba(255, 255, 255, 0.7); font-size: 13px; height: 100%; text-align: center; padding: var(--s-m); }
 .peak-marker {
   display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: auto; cursor: pointer;

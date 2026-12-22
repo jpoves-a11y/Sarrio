@@ -59,6 +59,7 @@ export function PeakDetail() {
           // Una vuelta lenta hasta que se toque el mapa
           let spinning = true;
           map.on("mousedown", () => (spinning = false));
+          map.on("touchstart", () => (spinning = false));
           map.on("wheel", () => (spinning = false));
           let bearing = map.getBearing();
           const spin = () => {

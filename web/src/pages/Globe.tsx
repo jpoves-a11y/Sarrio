@@ -152,6 +152,7 @@ export function GlobePage() {
           // Un giro lento hasta que se toque
           let spinning = true;
           map.on("mousedown", () => (spinning = false));
+          map.on("touchstart", () => (spinning = false));
           map.on("wheel", () => (spinning = false));
           const spin = () => {
             if (!spinning || !map.getContainer().isConnected) return;

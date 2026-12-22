@@ -41,6 +41,8 @@ struct Globe3DMap: UIViewRepresentable {
         mapView.ornaments.options.scaleBar.visibility = .hidden
         // Sin brújula: el globo gira con el norte arriba y el botón del globo vuelve a la vista de todas
         mapView.ornaments.options.compass.visibility = .hidden
+        // Dos dedos: orbitar alrededor del punto que tocas (con la Tierra entera, alrededor del centro)
+        PivotOrbitGesture.install(on: mapView)
         context.coordinator.attach(to: mapView)
         context.coordinator.update(groups: groups, pending: pending, overviewToken: overviewToken)
         return mapView

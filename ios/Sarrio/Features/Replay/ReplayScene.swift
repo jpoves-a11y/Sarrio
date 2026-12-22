@@ -70,10 +70,13 @@ final class ReplayScene {
     }
 
     static func setInteractive(_ on: Bool, on mapView: MapView) {
+        // Con `PivotOrbitGesture`, los dos dedos son suyos (orbitar alrededor del punto que tocas)
+        let orbit = PivotOrbitGesture.installed(on: mapView)
+        orbit?.isEnabled = on
         mapView.gestures.options.panEnabled = on
-        mapView.gestures.options.pinchEnabled = on
-        mapView.gestures.options.rotateEnabled = on
-        mapView.gestures.options.pitchEnabled = on
+        mapView.gestures.options.pinchEnabled = on && orbit == nil
+        mapView.gestures.options.rotateEnabled = on && orbit == nil
+        mapView.gestures.options.pitchEnabled = on && orbit == nil
         mapView.gestures.options.doubleTapToZoomInEnabled = on
         mapView.gestures.options.doubleTouchToZoomOutEnabled = on
         mapView.gestures.options.quickZoomEnabled = on

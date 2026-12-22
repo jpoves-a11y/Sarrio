@@ -44,6 +44,8 @@ struct Terrain3DView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MapView {
         let mapView = ReplayScene.makeMapView(frame: .zero, antialiased: true)
+        // Dos dedos: orbitar alrededor del punto que tocas
+        if interactive { PivotOrbitGesture.install(on: mapView) }
         ReplayScene.setInteractive(interactive, on: mapView)
         context.coordinator.attach(to: mapView, view: self)
         return mapView

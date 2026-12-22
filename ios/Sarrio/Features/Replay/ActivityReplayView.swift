@@ -123,6 +123,10 @@ private struct ReplayMapRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MapView {
         let mapView = ReplayScene.makeMapView(frame: .zero)
+        // Al terminar, el mapa es del usuario: dos dedos orbitan alrededor del punto que toca (apagado
+        // mientras se reproduce, como el resto de gestos: `setInteractive`)
+        PivotOrbitGesture.install(on: mapView)
+        ReplayScene.setInteractive(false, on: mapView)
         // Antes de reproducir se cargan todas las vistas de la ruta (unas 60). Con la caché de teselas
         // por defecto (calculada para una sola pantalla) las primeras se expulsaban de memoria y, al
         // llegar a ellas, se veían sin detalle mientras volvían a cargar: que quepa el recorrido entero.

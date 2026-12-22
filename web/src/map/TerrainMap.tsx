@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Layers } from "lucide-react";
 import { tuneMapbox, applyMountainLook, mapboxgl, mapboxToken, type LookOptions } from "./mapbox";
+import { installPivotOrbit } from "./orbit";
 import { MAP_LOOK_TITLES, mapLook, STYLE_URLS, useMapLook, type MapLookKind, type MapLookState } from "./mapLook";
 
 export interface TerrainMapProps {
@@ -62,6 +63,7 @@ function TerrainMapInner({
 
   useEffect(() => {
     let map: mapboxgl.Map | null = null;
+    let uninstallOrbit: (() => void) | null = null;
     let cancelled = false;
     mapboxToken().then((token) => {
       if (cancelled || !container.current) return;
@@ -87,7 +89,12 @@ function TerrainMapInner({
         minTileCacheSize: 120,
       });
       tuneMapbox(map);
-      if (interactive) map.addControl(new mapboxgl.NavigationControl({ visualizePitch: true }), "top-right");
+      if (interactive) {
+        map.addControl(new mapboxgl.NavigationControl({ visualizePitch: true }), "top-right");
+        // Ctrl + arrastrar, el botón derecho o dos dedos: orbitar alrededor del punto que tocas
+        uninstallOrbit = installPivotOrbit(map);
+      }
+      if (import.meta.env.DEV) ((globalThis as { __sarrioMaps?: mapboxgl.Map[] }).__sarrioMaps ??= []).push(map);
       map.on("style.load", () => {
         if (!map) return;
         applyMountainLook(map, { ...look, look: lookState });
@@ -96,6 +103,7 @@ function TerrainMapInner({
     });
     return () => {
       cancelled = true;
+      uninstallOrbit?.();
       map?.remove();
     };
     // El mapa se crea una vez (por aspecto); los cambios van por `onReady`
