@@ -188,7 +188,7 @@ final class PivotOrbitGesture: UIGestureRecognizer, UIGestureRecognizerDelegate 
             return
         }
         let free = map.freeCameraOptions
-        guard let location = free.location, let altitude = free.altitude else { return }
+        let location = free.location, altitude = free.altitude
         var offset = PivotOrbit.offset(camera: GeoPoint(lat: location.latitude, lon: location.longitude), cameraAltitude: altitude,
                                        pivot: pivot.point, pivotAltitude: pivot.altitude)
         // Sin pegarse al punto: como mucho, a 60 m
